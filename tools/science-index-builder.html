@@ -1,0 +1,40 @@
+<!doctype html><html lang="gu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>વિજ્ઞાન – એકવારની ગુજરાતી OCR સૂચિ</title><style>
+*{box-sizing:border-box}body{margin:0;background:#edf5f0;color:#173d34;font-family:"Noto Sans Gujarati","Nirmala UI",system-ui,sans-serif;line-height:1.7}main{max-width:780px;margin:30px auto;padding:24px;background:white;border:1px solid #cddfd5;border-radius:18px}h1{font-size:1.4rem;margin-top:0}label{font-weight:700;display:block;margin-top:15px}input{max-width:100%;padding:10px;background:#f5f8f6;border:1px solid #bfd7ca;border-radius:8px}button{background:#17675a;color:white;font:inherit;border:0;border-radius:8px;padding:9px 17px;margin:8px 6px 0 0;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}progress{width:100%;height:18px;accent-color:#17675a}p.note{padding:10px;background:#fff8df;border-radius:8px;font-size:.9rem}#status{padding:10px;background:#f0f7f3;white-space:pre-wrap}textarea{width:100%;min-height:130px;border:1px solid #bdd6cb;border-radius:8px;font:inherit;padding:10px}small{color:#567267}@media(max-width:600px){main{margin:10px;padding:15px}}
+</style></head><body><main>
+<h1>વિજ્ઞાન – પૂર્ણ ગુજરાતી OCR સૂચિ બનાવો</h1>
+<p>માત્ર સંચાલક માટે. એક વાર OCR કરીને JSON ડાઉનલોડ કરો. ત્યારબાદ વિદ્યાર્થીઓની દરેક શોધ વખતે PDF ફરી વાંચવી નહીં પડે.</p>
+<p class="note">આ પ્રક્રિયા તમારા બ્રાઉઝરમાં થાય છે. Gujarati/English OCR માટે મફત ભાષા મોડેલ અને core પ્રથમ વખત ઇન્ટરનેટ પરથી ડાઉનલોડ થશે. 219 પાનાં છે એટલે સમય લાગી શકે છે. પાનાંની છબી કોઈ OCR સર્વરને મોકલાતી નથી. OCR લખાણ અને સૂત્રોમાં ભૂલ શક્ય છે; મૂળ PDF જ સત્તાવાર સંદર્ભ છે.</p>
+<label for="book">સાફ કરેલું 220 પાનાનું GSEB વિજ્ઞાન PDF પસંદ કરો</label><input id="book" type="file" accept=".pdf,application/pdf">
+<label for="resume">અગાઉ અધૂરી OCR સૂચિ બચાવી હોય તો (વૈકલ્પિક)</label><input id="resume" type="file" accept=".json,application/json">
+<div><button id="start">OCR શરૂ / ચાલુ કરો</button><button id="pause" disabled>વર્તમાન પાનું પૂરું થયા પછી રોકો</button><button id="download" disabled>હાલની science.json ડાઉનલોડ કરો</button></div>
+<p id="counts">હજુ શરૂ નથી કર્યું.</p><progress id="progress" max="219" value="0"></progress><p id="status" role="status" aria-live="polite">PDF પસંદ કરો.</p><label for="sample">છેલ્લું વાંચેલું લખાણ (ચકાસણી માટે)</label><textarea id="sample" readonly></textarea><small>ડાઉનલોડ કરેલી science.json ને GitHubના textbook-data/science.json પર replace કરો. અધૂરી સૂચિથી પણ શોધ શક્ય છે, પરંતુ સંપૂર્ણ લખાણની શોધ માટે તમામ પાનાં પૂરાં કરો.</small>
+</main><script src="../study-assets/tesseract.min.js"></script><script type="module">
+import * as pdfjs from '../study-assets/pdf.min.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc=new URL('../study-assets/pdf.worker.min.mjs',location.href).href;
+const $=id=>document.getElementById(id);let data=null,running=false,stop=false;
+const status=t=>$('status').textContent=t;const count=()=>{const n=data.pages.filter(p=>p.text?.trim()).length;data.ocrPages=n;data.fullTextReady=n===data.pages.length;data.indexType=data.fullTextReady?'full-page-ocr-and-topics':n?'partial-page-ocr-and-topics':'topic-heading-index';$('counts').textContent='OCR પૂર્ણ: '+n+' / '+data.pages.length;$('progress').value=n;$('download').disabled=false;};
+async function loadBase(){const r=await fetch('../textbook-data/science.json');if(!r.ok)throw Error('સૂચિ ફાઇલ મળી નથી');return r.json();}
+async function digest(bytes){const h=await crypto.subtle.digest('SHA-256',bytes);return Array.from(new Uint8Array(h),x=>x.toString(16).padStart(2,'0')).join('');}
+$('pause').onclick=()=>{stop=true;$('pause').disabled=true;status('વર્તમાન પાનું પૂરું થયા પછી રોકાશે…');};
+$('download').onclick=()=>{if(!data)return;count();const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='science.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('start').onclick=async()=>{
+ if(running)return;const f=$('book').files[0];if(!f){status('સાફ કરેલું PDF પસંદ કરો.');return;}
+ running=true;stop=false;$('start').disabled=true;$('pause').disabled=false;$('book').disabled=true;$('resume').disabled=true;
+ let doc=null,worker=null;
+ try{
+  status('PDF અને આવૃત્તિ ચકાસી રહ્યા છીએ…');const base=await loadBase();
+  const bytes=await f.arrayBuffer();if(await digest(bytes)!==base.sourceSha256)throw Error('PDF આ સૂચિ માટેનું સાફ કરેલું મૂળ PDF નથી. આપેલી GSEB_STD10_Science_Cleaned.pdf જ પસંદ કરો.');
+  if(!data){data=base;const checkpoint=$('resume').files[0];if(checkpoint){const previous=JSON.parse(await checkpoint.text());if(previous.sourceSha256!==base.sourceSha256||!Array.isArray(previous.pages)||previous.pages.length!==219)throw Error('અધૂરી OCR ફાઇલ આ પાઠ્યપુસ્તકની નથી.');const map=new Map(previous.pages.map(x=>[x.page,x.text]));for(const p of data.pages){const t=map.get(p.page);if(typeof t==='string')p.text=t;}}}
+  count();if(data.fullTextReady){status("બધાં પાનાં પહેલેથી OCR થયેલાં છે. science.json ડાઉનલોડ કરો.");return;}doc=await pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false}).promise;if(doc.numPages!==220)throw Error('PDFનાં પાનાં 220 નથી.');
+  status('Gujarati તથા English OCR ભાષા મોડેલ લોડ થઈ રહ્યા છે…');
+  worker=await Tesseract.createWorker(['guj','eng'],1,{workerPath:new URL('../study-assets/worker.min.js',location.href).href,corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0',cacheMethod:'none',logger:m=>{if(m.status==='recognizing text'&&!stop)status('છાપેલું પાનું '+current+' વાંચી રહ્યા છીએ… '+Math.round((m.progress||0)*100)+'%');}});
+  for(const p of data.pages){if(stop)break;if(p.text?.trim())continue;current=p.page;status('છાપેલું પાનું '+current+' વાંચી રહ્યા છીએ…');
+   const pg=await doc.getPage(p.cleanPdfPage),vp=pg.getViewport({scale:2.1});const canvas=document.createElement('canvas');canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
+   await pg.render({canvasContext:canvas.getContext('2d'),viewport:vp,canvas}).promise;
+   const r=await worker.recognize(canvas);p.text=String(r.data.text||'').normalize('NFC').trim();p.ocrConfidence=Number.isFinite(r.data.confidence)?Math.round(r.data.confidence):null;$('sample').value=p.text;canvas.width=canvas.height=1;pg.cleanup();count();
+  }
+  status(data.fullTextReady?'બધાં 219 પાનાં વાંચ્યાં. science.json ડાઉનલોડ કરો. OCRની ચોકસાઈ મૂળ PDF સામે ચકાસવી.':stop?'રોકાયું છે. હાલની સૂચિ ડાઉનલોડ કરો અથવા ચાલુ કરો.':'કેટલાંક પાનાંમાં OCR લખાણ મળ્યું નથી. હાલની સૂચિ ડાઉનલોડ કરો અથવા ફરી પ્રયત્ન કરો.');
+ }catch(e){status('પ્રક્રિયા પૂર્ણ થઈ નથી: '+(e?.message||e)+'\nઇન્ટરનેટ, ભાષા મોડેલ અને PDF તપાસો. ઉપલબ્ધ સૂચિ ડાઉનલોડ કરી શકો છો.');}
+ finally{if(worker)try{await worker.terminate();}catch{}if(doc)await doc.destroy();running=false;$('start').disabled=false;$('pause').disabled=true;$('book').disabled=false;$('resume').disabled=false;if(data)count();}
+};let current=0;
+</script></body></html>

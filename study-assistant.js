@@ -55,6 +55,11 @@ function searchBook(book,query,chapter){
  }
  for(const p of book.pages.filter(eligible)){if(!p.text?.trim())continue;const score=bookScore(query,p.text,p.topic);if(score)found.push({...p,end:p.page,score:score+5,kind:'ocr'});}
  found.sort((a,b)=>b.score-a.score||a.page-b.page);
+ // The original section formula diagrams are on printed p.91, before the formula on p.92.
+ if(book.subject==='maths'&&(!currentChapter||currentChapter==='7')&&/(વિભાજન|ત્રિભાગ|મધ્યબિંદુ|section formula)/iu.test(query)){
+  const t=book.topics.find(t=>t.chapter==='7'&&t.page===91),p=pages.get(91);
+  if(t&&p)found.unshift({...p,topic:t.title,end:Math.max(92,t.end),score:1000,kind:'topic'});
+ }
  const seen=new Set();return found.filter(x=>{if(seen.has(x.page))return false;seen.add(x.page);return true;}).slice(0,8);
 }
 function bookSource(p){const valid=p.subject==='maths'?/^textbooks\/maths\/(?:chapter-(?:0[1-9]|1[0-4]|A[12])|answers)\.pdf$/:p.subject==='science'?/^textbooks\/science\/chapter-\d{2}\.pdf$/:null;if(!valid?.test(p.pdf)||!Number.isInteger(p.chapterPage)||p.chapterPage<1)throw Error('source');return p.pdf;}
@@ -100,13 +105,37 @@ async function appendBookResults(subject,query,chapter,id,section,auto){
 const paperCache=new Map();
 const escapeHTML=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function mathText(s){return escapeHTML(s).replace(/&lt;span class=&quot;frac&quot;&gt;/g,'<span class="frac">').replace(/&lt;span&gt;/g,'<span>').replace(/&lt;\/span&gt;/g,'</span>');}
-function mathSteps(steps){return (steps||[]).map((s,i)=>{const t=String(s??'');return '<div class="gs-original-step"><b>'+(i+1)+'. </b>'+(/^\s*<(?:div class="tablewrap"(?=[\s>])|(?:table|figure|svg|img)\b)/i.test(t)?t:mathText(t))+'</div>';}).join('');}
-function mathMarkup(q){
+function mathSteps(steps){return (steps||[]).map((s,i)=>{const t=String(s??'');return '<div class="gs-original-step"><b>'+(i+1)+'. </b>'+(/<(?:table|figure|svg|img|math)\b|^\s*<div class="tablewrap"(?=[\s>])/i.test(t)?t:mathText(t))+'</div>';}).join('');}
+// Additional coordinate plots only for individually verified question/answer pairs.
+// These are explanatory plots, not figures copied from the source paper.
+const divisionPlots={
+ 'maths-2026-03-basic-expanded.html#q42':{check:'AP : PB = 2 : 7',points:[['A',-6,10,'(−6, 10)'],['P',-4,6,'(−4, 6)'],['B',3,-8,'(3, −8)']],caption:'AP : PB = 2 : 7'},
+ 'maths-2025-06-standard-expanded.html#q31':{check:'(7, 3)',points:[['A',4,-3,'(4, −3)'],['P',7,3,'(7, 3)'],['B',8,5,'(8, 5)']],caption:'AP : PB = 3 : 1'},
+ 'maths-2024-03-basic.html#q42':{check:'ત્રિભાગ બિંદુઓ',points:[['A',4,-1,'(4, −1)'],['P',2,-5/3,'(2, −5/3)'],['Q',0,-7/3,'(0, −7/3)'],['B',-2,-3,'(−2, −3)']],caption:'AP = PQ = QB'}
+};
+function extraDivisionPlot(q,r){
+ if(!r||q.fig||q.solutionFig||/<(?:svg|img|figure|canvas)\b/i.test(JSON.stringify([q.text,q.qtable,q.steps,q.methods])))return '';
+ const key=String(r.url||'').split('/').pop(),d=divisionPlots[key];if(!d||!String(q.final||'').includes(d.check))return '';
+ const pts=d.points, boundX=[0,...pts.map(p=>p[1])],boundY=[0,...pts.map(p=>p[2])];
+ const loX=Math.floor(Math.min(...boundX))-1,hiX=Math.ceil(Math.max(...boundX))+1,loY=Math.floor(Math.min(...boundY))-1,hiY=Math.ceil(Math.max(...boundY))+1;
+ const scale=Math.min(310/(hiX-loX),230/(hiY-loY)),W=480,H=320;
+ const x=v=>W/2+(v-(loX+hiX)/2)*scale,y=v=>H/2-(v-(loY+hiY)/2)*scale;
+ const line=(a,b,c,e,stroke,width)=>'<line x1="'+a+'" y1="'+b+'" x2="'+c+'" y2="'+e+'" stroke="'+stroke+'" stroke-width="'+width+'"/>';
+ const tx=(a,b,t,anchor='start',size=13)=>'<text x="'+a+'" y="'+b+'" text-anchor="'+anchor+'" font-size="'+size+'" fill="#193f3a" font-family="system-ui,sans-serif">'+escapeHTML(t)+'</text>';
+ let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" role="img" aria-label="યામ ભૂમિતિની પૂરક આકૃતિ"><rect width="480" height="320" rx="10" fill="#f5faf8"/>';
+ for(let v=loX;v<=hiX;v++)svg+=line(x(v),y(loY),x(v),y(hiY),'#dbe9e3',.7);
+ for(let v=loY;v<=hiY;v++)svg+=line(x(loX),y(v),x(hiX),y(v),'#dbe9e3',.7);
+ svg+=line(x(loX),y(0),x(hiX),y(0),'#647b75',1.5)+line(x(0),y(loY),x(0),y(hiY),'#647b75',1.5)+tx(x(hiX)+7,y(0)+4,'X')+tx(x(0)+6,y(hiY)-5,'Y')+tx(x(0)-7,y(0)+15,'O','end');
+ svg+=line(x(pts[0][1]),y(pts[0][2]),x(pts.at(-1)[1]),y(pts.at(-1)[2]),'#166b5e',3);
+ pts.forEach((p,i)=>{const px=x(p[1]),py=y(p[2]);svg+='<circle cx="'+px+'" cy="'+py+'" r="5" fill="#db872a" stroke="#fff" stroke-width="1.5"/>';const anchor=i===0?'end':'start'; const dx=i===0?-8:8;const dy=(i%2===0)?-10:17;svg+=tx(px+dx,py+dy,p[0]+' '+p[3],anchor,12);});
+ return '<figure class="diagram gs-extra-diagram">'+svg+'</svg><figcaption>પૂરક આકૃતિ — પ્રશ્નના આપેલા યામ અને ચકાસેલા ઉત્તર પરથી દોરેલ. '+escapeHTML(d.caption)+'</figcaption></figure>';
+}
+function mathMarkup(q,r){
  const options=(q.opts||[]).map(o=>'<li>'+o+'</li>').join('');
  const main='<div class="gs-original-question">'+(q.text||'')+(options?'<ol class="gs-original-options">'+options+'</ol>':'')+(q.qtable||'')+(q.after?'<p>'+q.after+'</p>':'')+'</div>';
  const refs=[q.chapterLabel,q.ref].filter(Boolean).map(escapeHTML).join(' · ');
- const methods=(q.methods||[]).map((m,i)=>'<details class="gs-original-method" open><summary>રીત '+(i+2)+' — '+escapeHTML(m.title)+'</summary>'+(m.ref?'<p class="reference">'+escapeHTML(m.ref)+'</p>':'')+mathSteps(m.steps)+(m.fig||'')+(m.final?'<p class="final">'+mathText(m.final)+'</p>':'')+'</details>').join('');
- const answer='<div class="gs-original-answer">'+(q.fig||'')+mathSteps(q.steps)+(q.final?'<div class="final"><b>અંતિમ ઉત્તર: </b>'+mathText(q.final)+'</div>':'')+(refs?'<p class="reference">'+refs+'</p>':'')+(q.note?'<p class="note">'+escapeHTML(q.note)+'</p>':'')+methods+'</div>';
+ const methods=(q.methods||[]).map((m,i)=>'<details class="gs-original-method" open><summary>રીત '+(i+2)+' — '+escapeHTML(m.title)+'</summary>'+(m.ref?'<p class="reference">'+escapeHTML(m.ref)+'</p>':'')+mathSteps(m.steps)+(m.fig||'')+(m.solutionFig||'')+(m.final?'<p class="final">'+mathText(m.final)+'</p>':'')+'</details>').join('');
+ const answer='<div class="gs-original-answer">'+(q.fig||'')+(q.solutionFig||'')+extraDivisionPlot(q,r)+mathSteps(q.steps)+(q.final?'<div class="final"><b>અંતિમ ઉત્તર: </b>'+mathText(q.final)+'</div>':'')+(refs?'<p class="reference">'+refs+'</p>':'')+(q.note?'<p class="note">'+escapeHTML(q.note)+'</p>':'')+methods+'</div>';
  return {question:main,answer};
 }
 function sourceURL(r){
@@ -127,7 +156,7 @@ function originalMarkup(doc,r,url){
  if(data){
   const rows=JSON.parse(data.textContent);
   const entry=Array.isArray(rows)&&rows.find(q=>String(q.n)===String(r.n));
-  if(entry)return mathMarkup(entry);
+  if(entry)return mathMarkup(entry,r);
  }
  const article=doc.getElementById(decodeURIComponent(url.hash.slice(1)));
  if(!article)throw Error('missing question');
@@ -149,7 +178,8 @@ function cleanOriginal(markup,url){
   if(b.querySelector('svg,img,table,math,figure')){const wrapper=doc.createElement('div');wrapper.className=b.className;while(b.firstChild)wrapper.append(b.firstChild);b.replaceWith(wrapper);}
   else b.remove();
  });
- root.querySelectorAll('script,iframe,object,embed,form,input,select,textarea,link,meta,base,source,.answer-controls,.no-print,.choose,.selectq,.select-print,.pick,.chevron').forEach(n=>n.remove());
+ root.querySelectorAll('script,iframe,object,embed,form,input,select,textarea,link,meta,base,source,.answer-controls,.choose,.selectq,.select-print,.pick,.chevron').forEach(n=>n.remove());
+ root.querySelectorAll('.no-print').forEach(n=>{if(n.matches('figure,svg,img,table,math')||n.querySelector('figure,svg,img,table,math'))n.classList.remove('no-print');else n.remove();});
  root.querySelectorAll('*').forEach(n=>{
   n.removeAttribute('hidden');
   if(n.tagName.toLowerCase()==='details')n.setAttribute('open','');
@@ -237,6 +267,11 @@ function renderMore(){
   const fallback=el('div','gs-answer',answer);
   box.append(notice,host,fallback);
   const a=el('a','gs-link','મૂળ પ્રશ્નપત્રમાં ઉકેલ જુઓ ↗');a.href=r.url;a.target='_blank';a.rel='noopener';box.append(a);
+  const subject=sub.value,bookChapter=ch.value||(r.c.length===1?r.c[0]:'');
+  if(Object.hasOwn(bookLabels,subject)){
+   const btn=el('button','gs-icon','સંબંધિત પાઠ્યપુસ્તકની આકૃતિ / પાનું જુઓ');btn.type='button';
+   const local=el('section','gs-result-book-source');btn.onclick=()=>{const id=seq;const q=r.q+' '+(r.ref||'');appendBookResults(subject,q,bookChapter,id,local,true);};box.append(btn,local);
+  }
   const load=()=>{if(box.open)showOriginal(r,host,fallback,notice);};box.addEventListener('toggle',load);
   results.insertBefore(box,results.querySelector('.gs-book-section'));if(shown===0&&question.value.trim()){box.open=true;load();}
  }
@@ -254,7 +289,8 @@ form.addEventListener('submit',async e=>{
    // Fuzzy exam matches are suggestions, not proof of an exact answer.
    const terms=bookWords(query);const strong=matches.some(r=>{const q=norm(r.q),n=norm(query);return q===n||(n.length>=8&&q.includes(n))||(terms.length>=3&&terms.filter(t=>q.includes(t)).length/terms.length>=.9);});
    const section=el('section','gs-book-section');results.append(section);
-   if(!query.trim()||!matches.length||!strong){await appendBookResults(subject,query,chapter,id,section,!matches.length);}
+   const wantsVisual=/(આકૃતિ|આકૃતિઓ|આલેખ|નકશો|ચિત્ર|કોષ્ટક|ડાયાગ્રામ|diagram|graph|વિભાજન|ત્રિભાગ|મધ્યબિંદુ|section formula)/iu.test(query);
+   if(!query.trim()||!matches.length||!strong||wantsVisual){await appendBookResults(subject,query,chapter,id,section,!matches.length||wantsVisual);}
    else{const b=el('button','gs-icon','પાઠ્યપુસ્તકમાં પણ શોધો');b.type='button';b.onclick=()=>appendBookResults(subject,query,chapter,id,section,false);section.append(b);}
   }else if(!matches.length){results.append(el('p','gs-original-status','બીજા શબ્દોથી શોધો અથવા પ્રકરણનો ફિલ્ટર દૂર કરો. આ વિષયની પાઠ્યપુસ્તક સૂચિ હજી જોડાઈ નથી.'));}
  }catch{say('ઉકેલની ફાઇલ ખોલી શકાઈ નથી. ઇન્ટરનેટ અને ફાઇલો તપાસો.');}

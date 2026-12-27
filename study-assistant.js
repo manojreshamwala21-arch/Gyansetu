@@ -77,10 +77,24 @@ async function showBookPage(p,zone,pageNo){
  }catch{if(zone.dataset.seq===token&&zone.isConnected)zone.replaceChildren(el('p','gs-original-status','પાનું અહીં દેખાડી શકાયું નથી. નીચેની PDF લિંક ખોલો.'));}
  finally{if(doc)await doc.destroy();}
 }
+// Known references checked against both the exercise and printed answer key.
+const verifiedBookRefs={
+ 'papers/maths-2024-03-basic.html#q51':{exercise:'13.1',number:6,questionPage:160,answerPage:227,questionUrl:'textbooks/maths/chapter-13.pdf#page=11',answerUrl:'textbooks/maths/answers.pdf#page=8',answer:'₹211'},
+ 'papers/maths-2023-03-basic-expanded.html#q32':{exercise:'13.1',number:6,questionPage:160,answerPage:227,questionUrl:'textbooks/maths/chapter-13.pdf#page=11',answerUrl:'textbooks/maths/answers.pdf#page=8',answer:'₹211'}
+};
+function addVerifiedBookRef(box,r){
+ const ref=verifiedBookRefs[r.url];if(!ref)return false;
+ const section=el('div','gs-result-book-source');
+ section.append(el('p','gs-book-note','પાઠ્યપુસ્તક સંદર્ભ: સ્વાધ્યાય '+ref.exercise+', પ્રશ્ન '+ref.number+' · ઉત્તરવહીમાં ચકાસેલ અંતિમ ઉત્તર: '+ref.answer));
+ const q=el('a','gs-link','મૂળ પ્રશ્ન — છાપેલું પાનું '+ref.questionPage+' ↗');
+ const a=el('a','gs-link','જવાબો અને સૂચનો — છાપેલું પાનું '+ref.answerPage+' ↗');
+ for(const [link,url] of [[q,ref.questionUrl],[a,ref.answerUrl]]){link.href=url;link.target='_blank';link.rel='noopener';section.append(link);}
+ box.append(section);return true;
+}
 function bookCard(p){
  const details=el('details','gs-match gs-book-result'),summary=el('summary','',p.topic);
  summary.append(el('span','gs-meta',bookLabels[p.subject]+' પાઠ્યપુસ્તક · '+(p.chapter==='answers'?'જવાબો':'પ્રકરણ '+p.chapter)+' · છાપેલું પૃષ્ઠ '+p.page+(p.end>p.page?'–'+p.end:'')+' · '+(p.kind==='ocr'?'OCR લખાણમાં મેળ':'વિષયસૂચિમાં મેળ')));
- details.append(summary);const body=el('div','gs-book-body');body.append(el('p','gs-book-note','આ સંબંધિત મૂળ પાઠ્યપુસ્તકનો ભાગ છે, નવો AI દ્વારા બનાવેલો ઉકેલ નથી.'));
+ details.append(summary);const body=el('div','gs-book-body');body.append(el('p','gs-book-note','આ મૂળ પાઠ્યપુસ્તકનો સંદર્ભ છે. તેમાં પ્રશ્ન, ઉદાહરણ, સમજ અથવા અંતિમ ઉત્તર હોઈ શકે છે; માત્ર પ્રશ્ન ધરાવતું પાનું સંપૂર્ણ ઉકેલ નથી.'));
  if(p.kind==='ocr'&&p.text){const textDetails=el('details','gs-book-text');textDetails.append(el('summary','','OCRથી વાંચેલું લખાણ (ચકાસવું)'),el('div','gs-answer',p.text));body.append(textDetails);}
  const row=el('div','gs-book-nav'),prev=el('button','gs-icon','← અગાઉનું પાનું'),next=el('button','gs-icon','આગળનું પાનું →'),counter=el('span','gs-meta','');prev.type=next.type='button';const view=el('div','gs-book-view');const link=el('a','gs-link','મૂળ PDFમાં પાનું જુઓ ↗');link.target='_blank';link.rel='noopener';
  const chapterEnd=p.chapterEnd??p.chapterPage+(p.end-p.page);let current=p.chapterPage;
@@ -269,8 +283,9 @@ function renderMore(){
   const a=el('a','gs-link','મૂળ પ્રશ્નપત્રમાં ઉકેલ જુઓ ↗');a.href=r.url;a.target='_blank';a.rel='noopener';box.append(a);
   const subject=sub.value,bookChapter=ch.value||(r.c.length===1?r.c[0]:'');
   if(Object.hasOwn(bookLabels,subject)){
-   const btn=el('button','gs-icon','સંબંધિત પાઠ્યપુસ્તકની આકૃતિ / પાનું જુઓ');btn.type='button';
-   const local=el('section','gs-result-book-source');btn.onclick=()=>{const id=seq;const q=r.q+' '+(r.ref||'');appendBookResults(subject,q,bookChapter,id,local,true);};box.append(btn,local);
+   addVerifiedBookRef(box,r);
+   const btn=el('button','gs-icon','અન્ય સંબંધિત પાઠ્યપુસ્તક સંદર્ભ જુઓ');btn.type='button';
+   const local=el('section','gs-result-book-source');btn.onclick=()=>{const id=seq;const q=r.q+' '+(r.ref||'');appendBookResults(subject,q,bookChapter,id,local,false);};box.append(btn,local);
   }
   const load=()=>{if(box.open)showOriginal(r,host,fallback,notice);};box.addEventListener('toggle',load);
   results.insertBefore(box,results.querySelector('.gs-book-section'));if(shown===0&&question.value.trim()){box.open=true;load();}
@@ -286,12 +301,18 @@ form.addEventListener('submit',async e=>{
   if(matches.length){results.append(el('div','gs-results-head',query.trim()?'સંબંધિત તૈયાર ઉકેલો':'પ્રકરણના પ્રશ્નો અને ઉકેલો'));renderMore();}
   else results.append(el('p','gs-results-head','જૂનાં પ્રશ્નપત્રોમાં ચોક્કસ મેળ મળ્યો નથી.'));
   if(Object.hasOwn(bookLabels,subject)&&(query.trim()||chapter)){
-   // Fuzzy exam matches are suggestions, not proof of an exact answer.
-   const terms=bookWords(query);const strong=matches.some(r=>{const q=norm(r.q),n=norm(query);return q===n||(n.length>=8&&q.includes(n))||(terms.length>=3&&terms.filter(t=>q.includes(t)).length/terms.length>=.9);});
    const section=el('section','gs-book-section');results.append(section);
-   const wantsVisual=/(આકૃતિ|આકૃતિઓ|આલેખ|નકશો|ચિત્ર|કોષ્ટક|ડાયાગ્રામ|diagram|graph|વિભાજન|ત્રિભાગ|મધ્યબિંદુ|section formula)/iu.test(query);
-   if(!query.trim()||!matches.length||!strong||wantsVisual){await appendBookResults(subject,query,chapter,id,section,!matches.length||wantsVisual);}
-   else{const b=el('button','gs-icon','પાઠ્યપુસ્તકમાં પણ શોધો');b.type='button';b.onclick=()=>appendBookResults(subject,query,chapter,id,section,false);section.append(b);}
+   // A complete prepared solution is the primary result, even when OCR mentions a table.
+   // Keep concept-only section-formula lookups working as before.
+   const terms=bookWords(query);
+   const conceptQuery=subject==='maths'&&terms.length<=3&&/(વિભાજન|ત્રિભાગ|મધ્યબિંદુ|section formula)/iu.test(query);
+   const strong=matches.some(r=>{const q=norm(r.q),n=norm(query);return q===n||(n.length>=8&&q.includes(n))||(terms.length>=3&&terms.filter(t=>q.includes(t)).length/terms.length>=.9);});
+   if(!matches.length||conceptQuery){await appendBookResults(subject,query,chapter,id,section,true);}
+   else if(!query.trim()||(!strong&&!verifiedBookRefs[matches[0]?.url])){await appendBookResults(subject,query,chapter,id,section,false);}
+   else{
+    const b=el('button','gs-icon','પાઠ્યપુસ્તકના અન્ય સંદર્ભો જુઓ (વૈકલ્પિક)');b.type='button';
+    b.onclick=()=>appendBookResults(subject,query,chapter,id,section,false);section.append(b);
+   }
   }else if(!matches.length){results.append(el('p','gs-original-status','બીજા શબ્દોથી શોધો અથવા પ્રકરણનો ફિલ્ટર દૂર કરો. આ વિષયની પાઠ્યપુસ્તક સૂચિ હજી જોડાઈ નથી.'));}
  }catch{say('ઉકેલની ફાઇલ ખોલી શકાઈ નથી. ઇન્ટરનેટ અને ફાઇલો તપાસો.');}
 });

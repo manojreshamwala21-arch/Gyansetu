@@ -183,7 +183,11 @@ function originalMarkup(doc,r,url){
   if(n.closest('figure')&&n.tagName.toLowerCase()!=='figure')return false;
   return !n.parentElement?.closest('table,svg,math');
  }).map(n=>n.outerHTML).join('');
- return {question:q.outerHTML+extras,answer:a.outerHTML};
+ // Gujarati matching questions share a group heading and option table outside the article.
+ const isGujarati=doc.querySelector('meta[name="subject"]')?.content?.toLowerCase()==='gujarati';
+ const group=isGujarati?article.closest('.group'):null;
+ const groupContext=group?Array.from(group.children).filter(n=>n.matches('h3,table.matching')).map(n=>n.outerHTML).join(''):'';
+ return {question:groupContext+q.outerHTML+extras,answer:a.outerHTML};
 }
 function cleanOriginal(markup,url){
  const doc=new DOMParser().parseFromString('<section id="gs-clean">'+markup+'</section>','text/html'),root=doc.getElementById('gs-clean');

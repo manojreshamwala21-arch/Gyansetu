@@ -54,7 +54,14 @@ function searchBook(book,query,chapter){
   if(score)found.push({...p,topic:t.title,end:t.end,score,kind:'topic'});
  }
  for(const p of book.pages.filter(eligible)){if(!p.text?.trim())continue;const score=bookScore(query,p.text,p.topic);if(score)found.push({...p,end:p.page,score:score+5,kind:'ocr'});}
- found.sort((a,b)=>b.score-a.score||a.page-b.page);
+ if(query.trim()){
+  const ranked=contextRank(book,query,chapter),byPage=new Map(ranked.map((r,i)=>[r.p.page,{...r,order:i}]));
+  if(ranked.length){
+   const keep=found.filter(x=>byPage.has(x.page));
+   const extra=ranked.filter(r=>!keep.some(x=>x.page===r.p.page)).map(r=>({...r.p,end:r.p.page,score:r.score,kind:r.p.text?.trim()?'ocr':'topic'}));
+   found=[...keep,...extra].sort((a,b)=>byPage.get(a.page).order-byPage.get(b.page).order||b.score-a.score);
+  }else found=[];
+ }else found.sort((a,b)=>b.score-a.score||a.page-b.page);
  // The original section formula diagrams are on printed p.91, before the formula on p.92.
  if(book.subject==='maths'&&(!currentChapter||currentChapter==='7')&&/(વિભાજન|ત્રિભાગ|મધ્યબિંદુ|section formula)/iu.test(query)){
   const t=book.topics.find(t=>t.chapter==='7'&&t.page===91),p=pages.get(91);
@@ -297,15 +304,50 @@ function calculatedCard(data){
  box.append(el('p','gs-solver-final','અંતિમ ઉત્તર: '+data.answer),el('small','gs-solver-note','તમે આપેલી માહિતી પરથી બ્રાઉઝરમાં ગણતરી કરવામાં આવી છે. OCRથી વાંચેલી સંખ્યાઓ અને પ્રશ્ન તપાસો.'));
  return box;
 }
+// Distinct subject keywords outrank generic instructions such as "explain the process".
+function contextTerms(query){
+ const generic=new Set('પ્રક્રિયા ક્રિયા મહત્ત્વ મહત્વ સમજાવો જણાવો વર્ણવો સમજુતી કાર્ય કાર્યો ઉપયોગ ઉપયોગો લાભ લાભો કારણ કારણો પરિણામ પરિણામો પ્રકાર પ્રકારો વિશે વિગતવાર મુદ્દા ઉકેલો ઉકેલ ગણતરી દાખલો શોધો સાબિત કરો અર્થ વ્યાખ્યા માહિતી આપો write describe explain importance process define'.split(' '));
+ const all=[...new Set(bookWords(query).filter(t=>t.length>=2))];
+ const specific=all.filter(t=>!generic.has(t)&&!stop.has(t)&&!bookStop.has(t));return specific.length?specific:all.filter(t=>!stop.has(t)&&!bookStop.has(t));
+}
+function contextRank(book,query,chapter){
+ const terms=contextTerms(query),eligible=p=>!chapter||String(p.chapter)===String(chapter);
+ const pages=book.pages.filter(eligible),topics=book.topics.filter(eligible);
+ if(!terms.length)return [];
+ const corpus=pages.map(p=>({p,body:norm(p.text),heading:norm(p.topic)}));
+ const weight=t=>1+Math.log((corpus.length+1)/(1+corpus.filter(x=>x.body.includes(t)||x.heading.includes(t)).length));
+ const weighted=terms.map(t=>[t,weight(t)]);
+ const topicScores=topics.map(t=>({t,score:weighted.reduce((sum,[w,v])=>sum+(norm(t.title+' '+t.keywords).includes(w)?v:0),0)})).filter(x=>x.score>0);
+ const maxTopic=Math.max(0,...topicScores.map(x=>x.score));
+ const strong=topicScores.filter(x=>x.score>=maxTopic*.7);
+ const result=corpus.map(({p,body,heading})=>{
+  const hits=weighted.filter(([w])=>body.includes(w)||heading.includes(w));
+  const inTopics=strong.filter(({t})=>String(t.chapter)===String(p.chapter)&&p.page>=t.page&&p.page<=(t.end||t.page));
+  const specific=hits.reduce((sum,[w,v])=>sum+v*(heading.includes(w)?3:1),0);
+  const boost=inTopics.reduce((m,x)=>Math.max(m,x.score),0)*5;
+  return {p,score:specific+boost,topicMatch:boost>0,hits:hits.length};
+ }).filter(x=>x.score>0);
+ // If a subject topic is located, prioritize its explanatory page range.
+ // Additional pages are only considered when no matching topic text exists.
+ const inTopic=result.filter(x=>x.topicMatch&&x.p.text?.trim());
+ const ranked=(inTopic.length?inTopic:result).sort((a,b)=>b.score-a.score||a.p.page-b.p.page);
+ return ranked;
+}
 function relevantContext(book,query,chapter){
- const terms=[...new Set(bookWords(query).filter(t=>t.length>=3))];
- const picked=book.pages.filter(p=>(!chapter||p.chapter===chapter)&&p.text?.trim()).map(p=>({p,score:bookScore(query,p.text,p.topic)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.p.page-b.p.page).slice(0,4);
- let budget=4000;const out=[],refs=[];
- for(const {p} of picked){if(budget<130)break;const raw=p.text.replace(/\s+/g,' ').trim(),lower=raw.toLowerCase();let best=0,score=-1;
-  const candidates=[0,...terms.flatMap(t=>{const i=lower.indexOf(t.toLowerCase());return i<0?[]:[Math.max(0,i-100)];})];
-  for(const start of candidates){const sample=norm(raw.slice(start,start+650)),s=terms.filter(t=>sample.includes(t)).length;if(s>score){score=s;best=start;}}
-  const n=Math.min(950,budget-42),sample=raw.slice(best,best+n);if(!sample.trim())continue;out.push('[છાપેલું પાનું '+p.page+'] '+sample);refs.push(p);budget-=sample.length+42;
- }return {text:out.join('\n\n'),refs};
+ const terms=contextTerms(query);
+ const picked=contextRank(book,query,chapter).filter(x=>x.p.text?.trim()).slice(0,3);
+ let budget=4300;const out=[],refs=[];
+ for(const {p} of picked){
+  if(budget<140)break;const raw=p.text.replace(/\s+/g,' ').trim();
+  const lower=raw.toLowerCase();let best=0,score=-1;
+  const candidates=[0,...terms.flatMap(t=>{const i=lower.indexOf(t.toLowerCase());return i<0?[]:[Math.max(0,i-160)];})];
+  for(const start of candidates){const sample=norm(raw.slice(start,start+950)),v=terms.filter(t=>sample.includes(t)).length;if(v>score){score=v;best=start;}}
+  const n=Math.min(1350,budget-50),sample=raw.slice(best,best+n);
+  if(!sample.trim())continue;
+  // Put an explanatory topic before unrelated exercise/similar pages.
+  out.push('[છાપેલું પાનું '+p.page+' · '+(p.topic||'')+'] '+sample);refs.push(p);budget-=sample.length+50;
+ }
+ return {text:out.join('\n\n'),refs};
 }
 // Render only safe text, simple Markdown tables and a constrained process flowchart.
 function flowDiagram(labels){
@@ -317,7 +359,21 @@ function flowDiagram(labels){
 }
 function renderAIText(host,text){
  host.replaceChildren();const lines=text.split(/\r?\n/);let pending=[];
- const flush=()=>{if(pending.length){host.append(el('div','gs-ai-text',pending.join('\n')));pending=[];}};
+ const appendInline=(node,value)=>{
+  const parts=value.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  for(const part of parts){if(!part)continue;if(part.startsWith('**')&&part.endsWith('**'))node.append(el('strong','',part.slice(2,-2)));else if(part.startsWith('*')&&part.endsWith('*'))node.append(el('em','',part.slice(1,-1)));else node.append(document.createTextNode(part));}
+ };
+ const flush=()=>{
+  if(!pending.length)return;
+  const block=el('div','gs-ai-text');
+  for(const line of pending){
+   if(!line.trim()){block.append(el('div','gs-ai-space'));continue;}
+   const heading=line.match(/^\s*#{1,6}\s+(.+)$/);
+   const row=el(heading?'h4':'div',heading?'gs-ai-heading':'gs-ai-line');
+   appendInline(row,heading?heading[1]:line.replace(/^\s*[-*]\s+/,'• '));block.append(row);
+  }
+  host.append(block);pending=[];
+ };
  const cells=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
  for(let i=0;i<lines.length;i++){
   const l=lines[i],flow=l.trim().match(/^\[\[FLOW:\s*(.+)\]\]$/);
@@ -332,14 +388,14 @@ function renderAIText(host,text){
 }
 function cloudAIBox(subject,query,chapter,id,related=[]){
  const box=el('section','gs-solver-card gs-ai-card');
- box.append(el('h3','','નવો AI આધારિત ઉકેલ'),el('p','gs-solver-note','AI માટે માત્ર પ્રશ્નનું લખાણ અને સંબંધિત અભ્યાસસામગ્રી Cloudflareને મોકલાશે. વ્યક્તિગત માહિતી ન લખો. કોઈ મોટું AI મોડેલ ડાઉનલોડ થતું નથી.'));
- const button=el('button','gs-icon','AIથી ઉકેલો'),cancel=el('button','gs-icon','રોકો');button.type=cancel.type='button';cancel.hidden=true;
+ box.append(el('h3','','ઉકેલ'));
+ const button=el('button','gs-icon','ફરી પ્રયાસ કરો'),cancel=el('button','gs-icon','રોકો');button.type=cancel.type='button';button.hidden=true;cancel.hidden=true;
  const info=el('p','gs-original-status','');info.setAttribute('role','status');const content=el('div','gs-answer','');box.append(button,cancel,info,content);
  let running=false;
  async function run(){
   if(running||id!==seq||!box.isConnected)return;
   if(query.length>2000){info.textContent='એક વખતમાં એક સ્પષ્ટ પ્રશ્ન, 2000 અક્ષર સુધી આપો.';return;}
-  stopAI();const controller=new AbortController();activeAI=controller;running=true;button.disabled=true;cancel.hidden=false;content.replaceChildren();info.textContent='સંબંધિત પાઠ્યપુસ્તક અંશ શોધી રહ્યા છીએ…';
+  stopAI();const controller=new AbortController();activeAI=controller;running=true;button.disabled=true;button.hidden=true;cancel.hidden=false;content.replaceChildren();info.textContent='સંબંધિત પાઠ્યપુસ્તક અંશ શોધી રહ્યા છીએ…';
   cancel.onclick=()=>controller.abort();
   const valid=()=>id===seq&&box.isConnected&&!controller.signal.aborted;
   try{
@@ -347,27 +403,27 @@ function cloudAIBox(subject,query,chapter,id,related=[]){
    if(!valid())return;
    // Only selected excerpts; related archived questions are not treated as the exact answer.
    let referenceText=ctx.text?'પાઠ્યપુસ્તક OCR અંશો (સંપૂર્ણ પુસ્તક નહીં):\n'+ctx.text:'પાઠ્યપુસ્તકનો સંબંધિત OCR અંશ મળ્યો નથી.';
-   if(related.length){const old=related.slice(0,2).map(r=>'જૂનો સંબંધિત પ્રશ્ન (અલગ હોઈ શકે): '+String(r.q||'').slice(0,300)+'\nઉકેલનો અંશ: '+String(r.a||'').slice(0,500)).join('\n');referenceText+='\n'+old;}
-   const model=await import('./cloud-ai.mjs?v=10');
+   if(!ctx.text&&related.length){const old=related.slice(0,2).map(r=>'જૂનો સંબંધિત પ્રશ્ન (અલગ હોઈ શકે): '+String(r.q||'').slice(0,300)+'\nઉકેલનો અંશ: '+String(r.a||'').slice(0,500)).join('\n');referenceText+='\n'+old;}
+   const model=await import('./cloud-ai.mjs?v=10.1');
    if(!valid())return;
-   info.textContent='AI જવાબ તૈયાર કરી રહ્યું છે…';
+   info.textContent='ઉકેલ તૈયાર થઈ રહ્યો છે…';
    const live=el('div','gs-ai-text','');content.append(live);
    const chapterName=cache.get(subject)?.chapters?.find(c=>c.id===chapter)?.label||chapter;
    const answer=await model.generate({subject,question:query,chapter:chapterName,marks:query.match(/(\d+)\s*ગુણ/)?.[1]||'',context:referenceText.slice(0,5000)},text=>{if(valid()){live.textContent=text;info.textContent='જવાબ લખાઈ રહ્યો છે…';}},controller.signal);
    if(!valid())return;
    renderAIText(content,answer.text);
-   info.textContent='AI આધારિત જવાબ — યોગ્ય ચકાસણી જરૂરી'+(answer.truncated?' (જવાબ અધૂરો હોઈ શકે).':'');
-   if(ctx.refs.length){const details=el('details','gs-result-book-source');details.append(el('summary','','AIને મોકલેલા સંબંધિત પાઠ્યપુસ્તક સંદર્ભો (ચકાસો)'));for(const p of ctx.refs){const a=el('a','gs-link','છાપેલું પાનું '+p.page+' ↗');a.href=bookSource({...p,subject})+'#page='+p.chapterPage;a.target='_blank';a.rel='noopener';details.append(a);}content.append(details);}
-   else content.append(el('p','gs-solver-note','આ જવાબનો પાઠ્યપુસ્તક OCR આધાર મળ્યો નથી; મૂળ પુસ્તકથી ખાસ ચકાસવો.'));
-  }catch(e){if(id===seq&&box.isConnected)info.textContent=controller.signal.aborted?'AI પ્રક્રિયા રોકી છે. અધૂરો જવાબ ચકાસ્યા વિના ન વાપરો.':String(e?.message||'AI ઉપલબ્ધ નથી.').slice(0,220)+' તૈયાર ઉકેલો નીચે શોધી શકો છો.';}
-  finally{running=false;if(activeAI===controller)activeAI=null;button.disabled=false;cancel.hidden=true;if(controller.signal.aborted&&id===seq&&box.isConnected)info.textContent='AI પ્રક્રિયા રોકી છે. અધૂરો જવાબ ચકાસ્યા વિના ન વાપરો.';}
+   info.textContent=answer.truncated?'જવાબ અધૂરો હોઈ શકે. ફરી પ્રયાસ કરો અથવા પાઠ્યપુસ્તક તપાસો.':'';button.hidden=!answer.truncated;
+   if(ctx.refs.length){const details=el('details','gs-result-book-source');details.append(el('summary','','પાઠ્યપુસ્તક સંદર્ભો (ચકાસો)'));for(const p of ctx.refs){const a=el('a','gs-link','છાપેલું પાનું '+p.page+' ↗');a.href=bookSource({...p,subject})+'#page='+p.chapterPage;a.target='_blank';a.rel='noopener';details.append(a);}content.append(details);}
+   else content.append(el('p','gs-solver-note','આ જવાબ માટે પાઠ્યપુસ્તકનો સંદર્ભ મળ્યો નથી; મૂળ પુસ્તકથી ચકાસવો.'));
+  }catch(e){if(id===seq&&box.isConnected){button.hidden=false;info.textContent=controller.signal.aborted?'પ્રક્રિયા રોકી છે. અધૂરો જવાબ ચકાસ્યા વિના ન વાપરો.':String(e?.message||'ઉકેલ સેવા ઉપલબ્ધ નથી.').replace(/Cloudflare AI|AI સેવા|AI/g,'ઉકેલ સેવા').slice(0,220)+' તૈયાર ઉકેલો નીચે શોધી શકો છો.';}}
+  finally{running=false;if(activeAI===controller)activeAI=null;button.disabled=false;cancel.hidden=true;if(controller.signal.aborted&&id===seq&&box.isConnected){button.hidden=false;info.textContent='પ્રક્રિયા રોકી છે. અધૂરો જવાબ ચકાસ્યા વિના ન વાપરો.';}}
  }
  button.onclick=run;
  return {box,run};
 }
 function insertCloudAI(subject,query,chapter,id,related=[]){
  const item=cloudAIBox(subject,query,chapter,id,related);results.append(item.box);
- if($('ai-auto')?.checked)item.run();
+ item.run();
 }
 
 function renderMore(){
@@ -438,13 +494,13 @@ const asset=p=>new URL('study-assets/'+p,document.baseURI).href;
 async function recognize(image,s){await script();const langs=s==='sanskrit'?['san','guj','eng']:s==='english'?['eng','guj']:['guj','eng'];const lang=langs.join('+');if(!ocrWorker||lang!==ocrLang){if(ocrWorker)await ocrWorker.terminate();ocrWorker=null;ocrWorker=await Tesseract.createWorker(langs,1,{workerPath:asset('worker.min.js'),corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0',cacheMethod:'none',logger:m=>{if(m.status==='recognizing text')say('ફોટામાંથી લખાણ વાંચી રહ્યા છીએ… '+Math.round(m.progress*100)+'%');}});ocrLang=lang;}return (await ocrWorker.recognize(image)).data.text;}
 async function pdfText(f,s){const p=await import('./study-assets/pdf.min.mjs');p.GlobalWorkerOptions.workerSrc=asset('pdf.worker.min.mjs');const job=p.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false,stopAtErrors:false});let out=[];try{const doc=await job.promise;const limit=Math.min(doc.numPages,8);for(let i=1;i<=limit;i++){say('PDF પાનું '+i+' / '+limit+' વાંચી રહ્યા છીએ…');const pg=await doc.getPage(i), content=await pg.getTextContent();let t=content.items.map(x=>x.str||'').join(' ');if(t.replace(/\s/g,'').length<20||(!/[\p{L}]/u.test(t))){const vp=pg.getViewport({scale:1.8}),cv=document.createElement('canvas');cv.width=Math.ceil(vp.width);cv.height=Math.ceil(vp.height);await pg.render({canvas:cv,canvasContext:cv.getContext('2d'),viewport:vp}).promise;t=await recognize(cv,s);cv.width=cv.height=0;}out.push(t);pg.cleanup();}return {text:out.join('\n'),truncated:doc.numPages>limit};}finally{await job.destroy();}}
 async function releaseOCR(){const w=ocrWorker;ocrWorker=null;ocrLang='';if(w)try{await w.terminate();}catch{}}
-async function readFile(f){if(!f||!ready())return;if(f.size>12*1024*1024){say('મહત્તમ ફાઇલ 12 MB. નાની ફાઇલ પસંદ કરો.');return;}const id=++activeFileSeq,s=sub.value;setBusy(true);label.textContent='ફાઇલ વાંચી રહ્યા છીએ…';say('ફાઇલનું લખાણ તૈયાર થઈ રહ્યું છે. પ્રથમ વખત OCRમાં થોડો સમય લાગી શકે છે.');try{let r;if(f.type==='application/pdf'||/\.pdf$/i.test(f.name))r=await pdfText(f,s);else if(f.type.startsWith('image/'))r={text:await recognize(f,s)};else throw Error('unsupported');if(id!==activeFileSeq)return;if(r.text.trim()){appendText(r.text);say('લખાણ વાંચ્યું. જરૂરી સુધારો કરીને શોધો.'+(r.truncated?' PDFનાં પ્રથમ 8 પાનાં જ વાંચ્યાં.':''));label.textContent='લખાણ તૈયાર';question.focus();}else{label.textContent='';say('સ્પષ્ટ લખાણ મળ્યું નથી. વધુ સ્પષ્ટ ફોટો અથવા લખાણ આપો.');}}catch(e){if(id===activeFileSeq){label.textContent='';say('ફાઇલ વાંચી શકાઈ નથી. ઇન્ટરનેટ, ફાઇલ પ્રકાર અથવા ફોટાની સ્પષ્ટતા તપાસો; પ્રશ્ન ટાઇપ કરી શકો છો.');}}finally{await releaseOCR();if(id===activeFileSeq)setBusy(false);}}
+async function readFile(f){if(!f||!ready())return;if(f.size>12*1024*1024){say('મહત્તમ ફાઇલ 12 MB. નાની ફાઇલ પસંદ કરો.');return;}const id=++activeFileSeq,s=sub.value;setBusy(true);label.textContent='ફાઇલ વાંચી રહ્યા છીએ…';say('ફાઇલનું લખાણ વાંચી રહ્યા છીએ…');try{let r;if(f.type==='application/pdf'||/\.pdf$/i.test(f.name))r=await pdfText(f,s);else if(f.type.startsWith('image/'))r={text:await recognize(f,s)};else throw Error('unsupported');if(id!==activeFileSeq)return;if(r.text.trim()){appendText(r.text);say('લખાણ વાંચ્યું. જરૂરી સુધારો કરીને શોધો.'+(r.truncated?' PDFનાં પ્રથમ 8 પાનાં જ વાંચ્યાં.':''));label.textContent='લખાણ તૈયાર';question.focus();}else{label.textContent='';say('સ્પષ્ટ લખાણ મળ્યું નથી. વધુ સ્પષ્ટ ફોટો અથવા લખાણ આપો.');}}catch(e){if(id===activeFileSeq){label.textContent='';say('ફાઇલ વાંચી શકાઈ નથી. ઇન્ટરનેટ, ફાઇલ પ્રકાર અથવા ફોટાની સ્પષ્ટતા તપાસો; પ્રશ્ન ટાઇપ કરી શકો છો.');}}finally{await releaseOCR();if(id===activeFileSeq)setBusy(false);}}
 for(const inp of [$('file'),$('capture')])inp.onchange=()=>{const f=inp.files?.[0];inp.value='';if(f)readFile(f);};
 function closeCamera(){if(stream){stream.getTracks().forEach(x=>x.stop());stream=null;}$('video').srcObject=null;if($('camera').open)$('camera').close();}
 $('cam-btn').onclick=async()=>{menu(false);if(!ready())return;if(/Android|iPhone|iPad/i.test(navigator.userAgent)||!navigator.mediaDevices?.getUserMedia||!$('camera').showModal){$('capture').click();return;}try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});$('video').srcObject=stream;$('camera').showModal();}catch{say('કેમેરાની મંજૂરી મળી નથી. ફોટો ફાઇલ પસંદ કરો.');$('capture').click();}};
 $('cam-close').onclick=closeCamera;$('camera').addEventListener('cancel',closeCamera);$('camera').addEventListener('close',closeCamera);
 $('snap').onclick=()=>{const v=$('video');if(!v.videoWidth){say('કેમેરો તૈયાર થવા દો.');return;}const cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;cv.getContext('2d').drawImage(v,0,0);cv.toBlob(b=>{closeCamera();if(b)readFile(new File([b],'camera.jpg',{type:'image/jpeg'}));cv.width=cv.height=0;},'image/jpeg',.9);};
-$('mic').onclick=()=>{if(recognition){recognition.stop();return;}if(!ready())return;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){say('આ બ્રાઉઝરમાં અવાજથી લખાણની સુવિધા નથી. પ્રશ્ન ટાઇપ કરો.');return;}if(!confirm('અવાજ ઓળખ માટે બ્રાઉઝર તેના સેવા પ્રદાતાને અવાજ મોકલી શકે છે. ચાલુ રાખવું છે?'))return;const r=new SR();recognition=r;r.lang=sub.value==='english'?'en-IN':sub.value==='sanskrit'?'hi-IN':'gu-IN';r.interimResults=false;r.continuous=false;r.onresult=e=>{appendText(Array.from(e.results).map(x=>x[0].transcript).join(' '));say('બોલેલું લખાણ તપાસો અને પછી શોધો.');};r.onerror=()=>say('અવાજ ઓળખી શકાયો નથી. ફરી પ્રયત્ન કરો અથવા ટાઇપ કરો.');r.onend=()=>{recognition=null;$('mic').setAttribute('aria-pressed','false');};try{r.start();$('mic').setAttribute('aria-pressed','true');say('હવે પ્રશ્ન બોલો…');}catch{recognition=null;say('માઇક્રોફોન શરૂ થઈ શક્યો નથી.');}};
+$('mic').onclick=()=>{if(recognition){recognition.stop();return;}if(!ready())return;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){say('આ બ્રાઉઝરમાં અવાજથી લખાણની સુવિધા નથી. પ્રશ્ન ટાઇપ કરો.');return;}if(!confirm('અવાજ ઓળખવા બહારની સેવાનો ઉપયોગ થઈ શકે છે. ચાલુ રાખવું છે?'))return;const r=new SR();recognition=r;r.lang=sub.value==='english'?'en-IN':sub.value==='sanskrit'?'hi-IN':'gu-IN';r.interimResults=false;r.continuous=false;r.onresult=e=>{appendText(Array.from(e.results).map(x=>x[0].transcript).join(' '));say('બોલેલું લખાણ તપાસો અને પછી શોધો.');};r.onerror=()=>say('અવાજ ઓળખી શકાયો નથી. ફરી પ્રયત્ન કરો અથવા ટાઇપ કરો.');r.onend=()=>{recognition=null;$('mic').setAttribute('aria-pressed','false');};try{r.start();$('mic').setAttribute('aria-pressed','true');say('હવે પ્રશ્ન બોલો…');}catch{recognition=null;say('માઇક્રોફોન શરૂ થઈ શક્યો નથી.');}};
 $('clear').onclick=()=>{if(busy){say('ફાઇલ વાંચવાનું પૂરું થાય પછી નવી શોધ કરો.');return;}if(recognition)recognition.abort();closeCamera();stopAI();++seq;submit.disabled=false;question.value='';label.textContent='';sub.value='';ch.replaceChildren(selectOption('','પ્રથમ વિષય પસંદ કરો'));ch.disabled=true;results.replaceChildren();say('');sub.focus();};window.addEventListener('pagehide',()=>{if(recognition)recognition.abort();closeCamera();releaseOCR();});
 })();
 

@@ -28,7 +28,7 @@ const say=s=>status.textContent=s;
 function selectOption(value,label){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
 async function getData(s){if(!cache.has(s)){const res=await fetch('study-data/'+s+'.json');if(!res.ok)throw Error('data');const d=await res.json();cache.set(s,d);}return cache.get(s);}
 async function subjectChange(){const id=++seq;ch.replaceChildren(selectOption('','બધાં પ્રકરણો'));ch.disabled=true;results.replaceChildren();if(!sub.value){ch.replaceChildren(selectOption('','પ્રથમ વિષય પસંદ કરો'));submit.disabled=false;say('');return;}say('પ્રકરણોની યાદી તૈયાર થઈ રહી છે…');submit.disabled=true;try{const d=await getData(sub.value);if(id!==seq)return;d.chapters.forEach(c=>ch.append(selectOption(c.id,c.label)));if(sub.value==='maths'){for(const c of [{id:'A1',label:'A1 · ગણિતમાં સાબિતીઓ'},{id:'A2',label:'A2 · ગાણિતિક મોડેલિંગ'},{id:'answers',label:'જવાબો અને સૂચનો'}])if(!d.chapters.some(x=>x.id===c.id))ch.append(selectOption(c.id,c.label));}ch.disabled=false;say('');}catch{if(id===seq)say('પ્રકરણોની ફાઇલ વાંચી શકાઈ નથી. પેજ ફરી ખોલો.');}finally{if(id===seq)submit.disabled=false;}}
-sub.addEventListener('change',subjectChange);ch.addEventListener('change',()=>{++seq;results.replaceChildren();});
+sub.addEventListener('change',()=>{stopAI();subjectChange();});ch.addEventListener('change',()=>{stopAI();++seq;results.replaceChildren();});
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
 // Textbook search: static, local topic index plus optional one-time Gujarati OCR.
 const bookCache=new Map();
@@ -274,7 +274,8 @@ async function showOriginal(r,host,fallback,notice){
 }
 
 // New independent solutions (not a retrieved old answer).
-let autoPrepared=false,localAiRunning=false;
+let autoPrepared=false,activeAI=null;
+function stopAI(){if(activeAI)activeAI.abort();activeAI=null;}
 function drawSolverPlot(spec){
  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),W=360,H=280,pad=36;
  const all=Object.entries(spec).filter(([,v])=>Array.isArray(v)&&v.length===2),xs=[0,...all.map(([,v])=>v[0])],ys=[0,...all.map(([,v])=>v[1])];
@@ -299,39 +300,74 @@ function calculatedCard(data){
 function relevantContext(book,query,chapter){
  const terms=[...new Set(bookWords(query).filter(t=>t.length>=3))];
  const picked=book.pages.filter(p=>(!chapter||p.chapter===chapter)&&p.text?.trim()).map(p=>({p,score:bookScore(query,p.text,p.topic)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.p.page-b.p.page).slice(0,4);
- let budget=2000;const out=[],refs=[];
+ let budget=4000;const out=[],refs=[];
  for(const {p} of picked){if(budget<130)break;const raw=p.text.replace(/\s+/g,' ').trim(),lower=raw.toLowerCase();let best=0,score=-1;
   const candidates=[0,...terms.flatMap(t=>{const i=lower.indexOf(t.toLowerCase());return i<0?[]:[Math.max(0,i-100)];})];
   for(const start of candidates){const sample=norm(raw.slice(start,start+650)),s=terms.filter(t=>sample.includes(t)).length;if(s>score){score=s;best=start;}}
-  const n=Math.min(620,budget-42),sample=raw.slice(best,best+n);if(!sample.trim())continue;out.push('[છાપેલું પાનું '+p.page+'] '+sample);refs.push(p);budget-=sample.length+42;
+  const n=Math.min(950,budget-42),sample=raw.slice(best,best+n);if(!sample.trim())continue;out.push('[છાપેલું પાનું '+p.page+'] '+sample);refs.push(p);budget-=sample.length+42;
  }return {text:out.join('\n\n'),refs};
 }
-function localAIBox(subject,query,chapter,id){
+// Render only safe text, simple Markdown tables and a constrained process flowchart.
+function flowDiagram(labels){
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),width=320,height=labels.length*66;
+ svg.setAttribute('viewBox','0 0 '+width+' '+height);svg.setAttribute('role','img');svg.setAttribute('aria-label',labels.join(' → '));svg.classList.add('gs-ai-flow');
+ function shape(tag,attrs,txt){const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(txt)e.textContent=txt;svg.append(e);}
+ labels.forEach((label,i)=>{const y=i*66+3;shape('rect',{x:8,y,width:304,height:50,rx:8,fill:'#e9f7ef',stroke:'#157868'});shape('text',{x:160,y:y+30,'text-anchor':'middle','font-size':label.length>26?11:14,fill:'#183e35'},label);if(i<labels.length-1)shape('path',{d:'M160 '+(y+50)+' v12 m-4 -5 l4 5 4 -5',stroke:'#157868',fill:'none','stroke-width':1.7});});
+ return svg;
+}
+function renderAIText(host,text){
+ host.replaceChildren();const lines=text.split(/\r?\n/);let pending=[];
+ const flush=()=>{if(pending.length){host.append(el('div','gs-ai-text',pending.join('\n')));pending=[];}};
+ const cells=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
+ for(let i=0;i<lines.length;i++){
+  const l=lines[i],flow=l.trim().match(/^\[\[FLOW:\s*(.+)\]\]$/);
+  if(flow){const labels=flow[1].split(/\s*->\s*/);if(labels.length>=2&&labels.length<=6&&labels.every(x=>x.length>0&&x.length<=40)){flush();host.append(flowDiagram(labels));continue;}}
+  if(l.trim().startsWith('|')&&lines[i+1]?.trim().startsWith('|')&&cells(lines[i+1]).every(c=>/^:?-{3,}:?$/.test(c))){
+   const head=cells(l);if(head.length>=2&&head.length<=10&&cells(lines[i+1]).length===head.length){flush();const wrap=el('div','gs-solver-table-wrap'),table=el('table','gs-solver-table'),thead=el('thead'),tr=el('tr');head.forEach(c=>{const th=el('th','',c);th.scope='col';tr.append(th);});thead.append(tr);table.append(thead);const body=el('tbody');i+=2;
+    for(;i<lines.length&&lines[i].trim().startsWith('|');i++){const cs=cells(lines[i]);if(cs.length!==head.length)break;const row=el('tr');cs.forEach(c=>row.append(el('td','',c)));body.append(row);}
+    i--;table.append(body);wrap.append(table);host.append(wrap);continue;}
+  }
+  pending.push(l);
+ }flush();
+}
+function cloudAIBox(subject,query,chapter,id,related=[]){
  const box=el('section','gs-solver-card gs-ai-card');
- box.append(el('h3','','નવો વર્ણનાત્મક ઉકેલ (સ્થાનિક AI)'),el('p','gs-solver-note','પ્રયોગાત્મક: પાઠ્યપુસ્તકના સંબંધિત OCR અંશ પરથી નવો જવાબ. કોઈ API key કે ચૂકવણી નહીં. પહેલી વખત મોટું મોડેલ (અંદાજે 1–3 GB ડેટા) ડાઉનલોડ થશે; WebGPU અને પૂરતી મેમરી જરૂરી છે. જવાબ ચકાસવો.'));
- const button=el('button','gs-icon','મફત સ્થાનિક AIથી ઉકેલો');button.type='button';const info=el('p','gs-original-status','');info.setAttribute('role','status');const content=el('div','gs-answer','');box.append(button,info,content);
- if(!navigator.gpu||!globalThis.isSecureContext){button.disabled=true;info.textContent='આ બ્રાઉઝર/ઉપકરણમાં WebGPU ઉપલબ્ધ નથી. તૈયાર ઉકેલો અને પાઠ્યપુસ્તક શોધ નીચે ઉપલબ્ધ છે.';}
- button.onclick=async()=>{
-  if(localAiRunning){info.textContent='પહેલાનો AI ઉકેલ પૂર્ણ થવા દો.';return;}
-  if(query.length>1500){info.textContent='એક વખતે એક પ્રશ્ન, 1500 અક્ષર સુધી આપો.';return;}
-  localAiRunning=true;button.disabled=true;content.replaceChildren();info.textContent='પાઠ્યપુસ્તકના અંશ શોધી રહ્યા છીએ…';
+ box.append(el('h3','','નવો AI આધારિત ઉકેલ'),el('p','gs-solver-note','AI માટે માત્ર પ્રશ્નનું લખાણ અને સંબંધિત અભ્યાસસામગ્રી Cloudflareને મોકલાશે. વ્યક્તિગત માહિતી ન લખો. કોઈ મોટું AI મોડેલ ડાઉનલોડ થતું નથી.'));
+ const button=el('button','gs-icon','AIથી ઉકેલો'),cancel=el('button','gs-icon','રોકો');button.type=cancel.type='button';cancel.hidden=true;
+ const info=el('p','gs-original-status','');info.setAttribute('role','status');const content=el('div','gs-answer','');box.append(button,cancel,info,content);
+ let running=false;
+ async function run(){
+  if(running||id!==seq||!box.isConnected)return;
+  if(query.length>2000){info.textContent='એક વખતમાં એક સ્પષ્ટ પ્રશ્ન, 2000 અક્ષર સુધી આપો.';return;}
+  stopAI();const controller=new AbortController();activeAI=controller;running=true;button.disabled=true;cancel.hidden=false;content.replaceChildren();info.textContent='સંબંધિત પાઠ્યપુસ્તક અંશ શોધી રહ્યા છીએ…';
+  cancel.onclick=()=>controller.abort();
+  const valid=()=>id===seq&&box.isConnected&&!controller.signal.aborted;
   try{
-   let ctx={text:'',refs:[]};try{const book=await getBook(subject);ctx=relevantContext(book,query,chapter);}catch{}
-   if(id!==seq||!box.isConnected)return;
-   // Factual answers should be based on the retrieved material, not a guessed textbook reference.
-   if(!ctx.text&&subject==='social'){info.textContent='આ પ્રશ્ન માટે પૂરતો પાઠ્યપુસ્તક આધાર મળ્યો નથી. બીજા શબ્દો અથવા યોગ્ય પ્રકરણ અજમાવો.';return;}
-   const model=await import('./local-ai.mjs?v=1');
-   const marks=query.match(/(\d+)\s*ગુણ/)?.[1];
-   const answer=await model.generate({subject,question:query,context:ctx.text,marks},m=>{if(id===seq&&box.isConnected)info.textContent=m;});
-   if(id!==seq||!box.isConnected)return;
-   info.textContent='AI દ્વારા તૈયાર કરાયેલ જવાબ — સ્વતંત્ર ચકાસણી જરૂરી'+(answer.truncated?' (જવાબ અધૂરો હોઈ શકે).':'');
-   content.append(el('div','gs-ai-text',answer.text));
-   if(ctx.refs.length){const sources=el('div','gs-result-book-source');sources.append(el('p','gs-solver-note','AIને આપેલા OCR સંદર્ભો (જવાબની ખાતરી નથી):'));for(const p of ctx.refs){const a=el('a','gs-link','છાપેલું પાનું '+p.page+' ↗');a.href=bookSource({...p,subject})+'#page='+p.chapterPage;a.target='_blank';a.rel='noopener';sources.append(a);}content.append(sources);}
-   else content.append(el('p','gs-solver-note','પાઠ્યપુસ્તકનો પૂરતો સંદર્ભ મળ્યો નથી; જવાબ ખાસ ચકાસવો.'));
-  }catch(e){if(id===seq&&box.isConnected)info.textContent='સ્થાનિક AI ચાલી શક્યો નહીં. GPU મેમરી, ઇન્ટરનેટ અને વેબ બ્રાઉઝર તપાસો. તૈયાર ઉકેલો નીચે છે. '+String(e?.message||'').slice(0,180);}
-  finally{localAiRunning=false;button.disabled=false;}
- };
- return box;
+   let ctx={text:'',refs:[]};if(Object.hasOwn(bookLabels,subject))try{ctx=relevantContext(await getBook(subject),query,chapter);}catch{}
+   if(!valid())return;
+   // Only selected excerpts; related archived questions are not treated as the exact answer.
+   let referenceText=ctx.text?'પાઠ્યપુસ્તક OCR અંશો (સંપૂર્ણ પુસ્તક નહીં):\n'+ctx.text:'પાઠ્યપુસ્તકનો સંબંધિત OCR અંશ મળ્યો નથી.';
+   if(related.length){const old=related.slice(0,2).map(r=>'જૂનો સંબંધિત પ્રશ્ન (અલગ હોઈ શકે): '+String(r.q||'').slice(0,300)+'\nઉકેલનો અંશ: '+String(r.a||'').slice(0,500)).join('\n');referenceText+='\n'+old;}
+   const model=await import('./cloud-ai.mjs?v=10');
+   if(!valid())return;
+   info.textContent='AI જવાબ તૈયાર કરી રહ્યું છે…';
+   const live=el('div','gs-ai-text','');content.append(live);
+   const chapterName=cache.get(subject)?.chapters?.find(c=>c.id===chapter)?.label||chapter;
+   const answer=await model.generate({subject,question:query,chapter:chapterName,marks:query.match(/(\d+)\s*ગુણ/)?.[1]||'',context:referenceText.slice(0,5000)},text=>{if(valid()){live.textContent=text;info.textContent='જવાબ લખાઈ રહ્યો છે…';}},controller.signal);
+   if(!valid())return;
+   renderAIText(content,answer.text);
+   info.textContent='AI આધારિત જવાબ — યોગ્ય ચકાસણી જરૂરી'+(answer.truncated?' (જવાબ અધૂરો હોઈ શકે).':'');
+   if(ctx.refs.length){const details=el('details','gs-result-book-source');details.append(el('summary','','AIને મોકલેલા સંબંધિત પાઠ્યપુસ્તક સંદર્ભો (ચકાસો)'));for(const p of ctx.refs){const a=el('a','gs-link','છાપેલું પાનું '+p.page+' ↗');a.href=bookSource({...p,subject})+'#page='+p.chapterPage;a.target='_blank';a.rel='noopener';details.append(a);}content.append(details);}
+   else content.append(el('p','gs-solver-note','આ જવાબનો પાઠ્યપુસ્તક OCR આધાર મળ્યો નથી; મૂળ પુસ્તકથી ખાસ ચકાસવો.'));
+  }catch(e){if(id===seq&&box.isConnected)info.textContent=controller.signal.aborted?'AI પ્રક્રિયા રોકી છે. અધૂરો જવાબ ચકાસ્યા વિના ન વાપરો.':String(e?.message||'AI ઉપલબ્ધ નથી.').slice(0,220)+' તૈયાર ઉકેલો નીચે શોધી શકો છો.';}
+  finally{running=false;if(activeAI===controller)activeAI=null;button.disabled=false;cancel.hidden=true;if(controller.signal.aborted&&id===seq&&box.isConnected)info.textContent='AI પ્રક્રિયા રોકી છે. અધૂરો જવાબ ચકાસ્યા વિના ન વાપરો.';}
+ }
+ button.onclick=run;
+ return {box,run};
+}
+function insertCloudAI(subject,query,chapter,id,related=[]){
+ const item=cloudAIBox(subject,query,chapter,id,related);results.append(item.box);
+ if($('ai-auto')?.checked)item.run();
 }
 
 function renderMore(){
@@ -360,7 +396,7 @@ function renderMore(){
 form.addEventListener('submit',async e=>{
  e.preventDefault();if(busy)return;if(!sub.value){sub.focus();say('વિષય પસંદ કરો.');return;}
  if(!question.value.trim()&&!ch.value){say('પ્રશ્ન લખો અથવા પ્રકરણ પસંદ કરો.');question.focus();return;}
- const id=++seq,query=question.value,chapter=ch.value,subject=sub.value;results.replaceChildren();say('ઉકેલ અને સંદર્ભ શોધી રહ્યા છીએ…');
+ stopAI();const id=++seq,query=question.value,chapter=ch.value,subject=sub.value;results.replaceChildren();say('ઉકેલ અને સંદર્ભ શોધી રહ્યા છીએ…');
  const calculated=window.GyanSolver?.solve(subject,query)||null;autoPrepared=false;
  if(calculated)results.append(calculatedCard(calculated));
  try{
@@ -368,10 +404,10 @@ form.addEventListener('submit',async e=>{
   const strictText=t=>String(window.GyanSolver?.clean(t)||t).replace(/\s+/g,' ').trim().toLowerCase();
   const exact=!!(query.trim()&&matches.length&&(/\d|[૦-૯]|[+−=]/.test(query)?strictText(matches[0].q)===strictText(query):norm(matches[0].q)===norm(query)));
   autoPrepared=!calculated&&exact;
-  if(query.trim()&&!calculated&&Object.hasOwn(bookLabels,subject)&&!exact)results.append(localAIBox(subject,query,chapter,id));
+  if(query.trim()&&!calculated&&!exact)insertCloudAI(subject,query,chapter,id,matches);
   if(matches.length){results.append(el('div','gs-results-head',query.trim()?(exact?'જૂના પ્રશ્નપત્રમાં ચોક્કસ લખાણનો મેળ':'સંબંધિત જૂના ઉકેલો (આ પ્રશ્નનો જવાબ હોવાની ખાતરી નથી)'):'પ્રકરણના પ્રશ્નો અને ઉકેલો'));renderMore();}
   else results.append(el('p','gs-results-head','જૂનાં પ્રશ્નપત્રોમાં ચોક્કસ મેળ મળ્યો નથી.'));
-  if(query.trim()&&!calculated&&Object.hasOwn(bookLabels,subject)&&exact)results.append(localAIBox(subject,query,chapter,id));
+
   if(Object.hasOwn(bookLabels,subject)&&(query.trim()||chapter)){
    const section=el('section','gs-book-section');results.append(section);
    // A complete prepared solution is the primary result, even when OCR mentions a table.
@@ -386,7 +422,7 @@ form.addEventListener('submit',async e=>{
     b.onclick=()=>appendBookResults(subject,query,chapter,id,section,false);section.append(b);
    }
   }else if(!matches.length){results.append(el('p','gs-original-status','બીજા શબ્દોથી શોધો અથવા પ્રકરણનો ફિલ્ટર દૂર કરો. આ વિષયની પાઠ્યપુસ્તક સૂચિ હજી જોડાઈ નથી.'));}
- }catch{if(id!==seq)return;say('પ્રશ્નપત્રની સૂચિ ખોલી શકાઈ નથી.');if(query.trim()&&!calculated&&Object.hasOwn(bookLabels,subject)&&!results.querySelector('.gs-ai-card'))results.append(localAIBox(subject,query,chapter,id));}
+ }catch{if(id!==seq)return;say('પ્રશ્નપત્રની સૂચિ ખોલી શકાઈ નથી.');if(query.trim()&&!calculated&&!results.querySelector('.gs-ai-card'))insertCloudAI(subject,query,chapter,id);if(!calculated&&Object.hasOwn(bookLabels,subject)&&!results.querySelector('.gs-book-section')){const section=el('section','gs-book-section');results.append(section);await appendBookResults(subject,query,chapter,id,section,false);}}
 });
 function menu(open){$('attach-menu').hidden=!open;$('plus').setAttribute('aria-expanded',String(open));}
 $('plus').onclick=()=>menu($('attach-menu').hidden);
@@ -409,7 +445,7 @@ $('cam-btn').onclick=async()=>{menu(false);if(!ready())return;if(/Android|iPhone
 $('cam-close').onclick=closeCamera;$('camera').addEventListener('cancel',closeCamera);$('camera').addEventListener('close',closeCamera);
 $('snap').onclick=()=>{const v=$('video');if(!v.videoWidth){say('કેમેરો તૈયાર થવા દો.');return;}const cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;cv.getContext('2d').drawImage(v,0,0);cv.toBlob(b=>{closeCamera();if(b)readFile(new File([b],'camera.jpg',{type:'image/jpeg'}));cv.width=cv.height=0;},'image/jpeg',.9);};
 $('mic').onclick=()=>{if(recognition){recognition.stop();return;}if(!ready())return;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){say('આ બ્રાઉઝરમાં અવાજથી લખાણની સુવિધા નથી. પ્રશ્ન ટાઇપ કરો.');return;}if(!confirm('અવાજ ઓળખ માટે બ્રાઉઝર તેના સેવા પ્રદાતાને અવાજ મોકલી શકે છે. ચાલુ રાખવું છે?'))return;const r=new SR();recognition=r;r.lang=sub.value==='english'?'en-IN':sub.value==='sanskrit'?'hi-IN':'gu-IN';r.interimResults=false;r.continuous=false;r.onresult=e=>{appendText(Array.from(e.results).map(x=>x[0].transcript).join(' '));say('બોલેલું લખાણ તપાસો અને પછી શોધો.');};r.onerror=()=>say('અવાજ ઓળખી શકાયો નથી. ફરી પ્રયત્ન કરો અથવા ટાઇપ કરો.');r.onend=()=>{recognition=null;$('mic').setAttribute('aria-pressed','false');};try{r.start();$('mic').setAttribute('aria-pressed','true');say('હવે પ્રશ્ન બોલો…');}catch{recognition=null;say('માઇક્રોફોન શરૂ થઈ શક્યો નથી.');}};
-$('clear').onclick=()=>{if(busy){say('ફાઇલ વાંચવાનું પૂરું થાય પછી નવી શોધ કરો.');return;}if(recognition)recognition.abort();closeCamera();++seq;submit.disabled=false;question.value='';label.textContent='';sub.value='';ch.replaceChildren(selectOption('','પ્રથમ વિષય પસંદ કરો'));ch.disabled=true;results.replaceChildren();say('');sub.focus();};window.addEventListener('pagehide',()=>{if(recognition)recognition.abort();closeCamera();releaseOCR();});
+$('clear').onclick=()=>{if(busy){say('ફાઇલ વાંચવાનું પૂરું થાય પછી નવી શોધ કરો.');return;}if(recognition)recognition.abort();closeCamera();stopAI();++seq;submit.disabled=false;question.value='';label.textContent='';sub.value='';ch.replaceChildren(selectOption('','પ્રથમ વિષય પસંદ કરો'));ch.disabled=true;results.replaceChildren();say('');sub.focus();};window.addEventListener('pagehide',()=>{if(recognition)recognition.abort();closeCamera();releaseOCR();});
 })();
 
 

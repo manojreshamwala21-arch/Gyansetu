@@ -28,11 +28,11 @@ footer{text-align:center;color:var(--muted);font-size:12px;border-top:1px solid 
 .gs-solver-final{background:#e9f7ef;border:1px solid #bddfcd;border-radius:8px;padding:10px;font-weight:700;overflow-wrap:anywhere}
 .gs-solver-note{display:block;color:#4c675e;font-size:.88rem;line-height:1.65;margin:8px 0}.gs-solver-table-wrap{overflow-x:auto;margin:12px 0}
 .gs-solver-table{border-collapse:collapse;width:100%;min-width:300px;font-size:.9rem}.gs-solver-table th,.gs-solver-table td{border:1px solid #c8ddd4;padding:8px;text-align:center}.gs-solver-table th{background:#e8f3ec;color:#123b30}
-.gs-solver-plot{display:block;width:100%;max-width:480px;margin:12px auto}.gs-ai-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}.gs-solver-card .gs-answer:empty{display:none}
+.gs-solver-plot{display:block;width:100%;max-width:480px;margin:12px auto}.gs-ai-opt{display:flex;align-items:flex-start;gap:8px;font-size:.88rem;line-height:1.5;margin:10px 0;color:#34574d}.gs-ai-opt input{width:17px;height:17px;flex:none;accent-color:#157868}.gs-ai-flow{display:block;width:min(100%,360px);margin:12px auto}.gs-ai-card button+button{margin-left:8px}.gs-ai-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}.gs-solver-card .gs-answer:empty{display:none}
 .gs-solver-help{font-size:.87rem;margin:8px 0;color:#34574d}.gs-solver-help summary{cursor:pointer;font-weight:600}.gs-solver-help li{margin:4px 0}
 </style>
-<script src="question-solver.js?v=1" defer></script>
-<script src="study-assistant.js?v=9" defer></script>
+<script src="question-solver.js?v=10" defer></script>
+<script src="study-assistant.js?v=10" defer></script>
 </head>
 <body>
 <header class="top"><div class="top-inner"><div class="brand"><div class="logo" aria-hidden="true">જ્ઞા</div><div><h1>જ્ઞાનસેતુ</h1><p>GSEB ધોરણ 10 માટે સ્વતંત્ર અભ્યાસપોર્ટલ</p></div></div><div class="meta">ધોરણ 10 • ગુજરાતી માધ્યમ</div></div></header>
@@ -49,9 +49,10 @@ footer{text-align:center;color:var(--muted);font-size:12px;border-top:1px solid 
 <button id="gs-mic" class="gs-icon" type="button" aria-label="બોલીને પ્રશ્ન પૂછો" title="બોલીને પ્રશ્ન પૂછો"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/></svg><span class="gs-desktop">બોલો</span></button>
 <button id="gs-submit" class="gs-submit" type="submit">શોધો <span aria-hidden="true">→</span></button></div></div>
 <details class="gs-solver-help"><summary>નવા દાખલા કેવી રીતે પૂછવા?</summary><ul><li>ગણિત: x² − 7x + 10 = 0 ઉકેલો</li><li>ગણિત: (2, 3) અને (8, 11) નું અંતર શોધો</li><li>વિજ્ઞાન: 12 V અને 4 Ω હોય તો પ્રવાહ શોધો</li><li>વિજ્ઞાન: સંતુલિત કરો: Fe + O2 → Fe2O3</li><li>કોષ્ટક: વર્ગોની એક હરોળ, આવૃત્તિઓની અલગ હરોળ અને શું શોધવું તે લખો.</li></ul></details>
+<label class="gs-ai-opt"><input type="checkbox" id="gs-ai-auto"> નવા પ્રશ્નનો AI ઉકેલ આપમેળે મેળવો (પ્રશ્નનું લખાણ Cloudflare પર મોકલાશે)</label>
 <div id="gs-status" class="gs-status" role="status" aria-live="polite"></div>
-<p class="gs-notice">⚠ ગણતરી આધારિત ઉકેલ અને વૈકલ્પિક સ્થાનિક AI જવાબ યોગ્ય ચકાસી લેવા. AI જવાબમાં ભૂલ શક્ય છે.</p>
-<details class="gs-privacy"><summary>ફાઇલ, કેમેરા અને અવાજ વિશે</summary><p>PDF અને ફોટો તમારા બ્રાઉઝરમાં વાંચવામાં આવે છે, સર્વર પર અપલોડ થતા નથી. ફાઇલ વાંચ્યા પછી લખાણ તપાસી સુધારી શકો છો. અવાજ ઓળખ માટે તમારું બ્રાઉઝર તેના સેવા પ્રદાતાને અવાજ મોકલી શકે છે. OCR માટે મફત ભાષા ફાઇલો ડાઉનલોડ થાય છે. પ્રશ્નોનો ઇતિહાસ અહીં સંગ્રહાતો નથી.</p><p>વૈકલ્પિક સ્થાનિક AI ચાલુ કરો ત્યારે WebLLM અને મોડેલની ફાઇલો CDN તથા મોડેલ હોસ્ટ પરથી ડાઉનલોડ થાય છે; તેના માટે ઇન્ટરનેટ ટ્રાફિક અને બ્રાઉઝર કૅશ વપરાય છે. AI ગણતરી અને પ્રશ્નનો જવાબ ઉપકરણમાં જ તૈયાર થાય છે; આ સુવિધા પ્રશ્નની કાયમી History રાખતી નથી.</p></details>
+<p class="gs-notice">⚠ ગણતરી અને AI આધારિત જવાબ યોગ્ય ચકાસી લેવા. AI જવાબમાં ભૂલ શક્ય છે.</p>
+<details class="gs-privacy"><summary>ફાઇલ, કેમેરા અને અવાજ વિશે</summary><p>PDF અને ફોટો તમારા બ્રાઉઝરમાં વાંચવામાં આવે છે, સર્વર પર અપલોડ થતા નથી. ફાઇલ વાંચ્યા પછી લખાણ તપાસી સુધારી શકો છો. અવાજ ઓળખ માટે તમારું બ્રાઉઝર તેના સેવા પ્રદાતાને અવાજ મોકલી શકે છે. OCR માટે મફત ભાષા ફાઇલો ડાઉનલોડ થાય છે. પ્રશ્નોનો ઇતિહાસ અહીં સંગ્રહાતો નથી.</p><p>AI પસંદ કરો ત્યારે માત્ર પ્રશ્નનું લખાણ અને સંબંધિત પાઠ્યપુસ્તક/પ્રશ્નપત્રના અંશો Cloudflareની AI સેવા પર મોકલાય છે. મૂળ ફોટો/PDF મોકલાતા નથી. AI માટે વ્યક્તિગત માહિતી ન લખશો. અમારો પ્રોગ્રામ પ્રશ્ન કે જવાબ કાયમી સંગ્રહતો નથી; Cloudflareની સેવા અને ગોપનીયતા નીતિ લાગુ પડે છે. <a href="privacy.html">ગોપનીયતા નીતિ</a>.</p></details>
 </form>
 <div id="gs-results" aria-live="polite"></div>
 <dialog id="gs-camera"><div class="gs-camera-head"><strong>પ્રશ્નનો ફોટો લો</strong><button type="button" id="gs-cam-close" class="gs-icon">બંધ કરો</button></div><video id="gs-video" autoplay playsinline muted></video><button type="button" id="gs-snap" class="gs-submit">ફોટો લો</button></dialog>

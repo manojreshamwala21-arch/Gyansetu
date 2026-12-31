@@ -21,14 +21,24 @@ footer{text-align:center;color:var(--muted);font-size:12px;border-top:1px solid 
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .subject-band.english{--subject:#285b9b;--tint:#e9f1ff;--border:#c7daf6}.subject-band.sanskrit{--subject:#913f69;--tint:#f9eaf2;--border:#efd0e0}.subject-band.gujarati{--subject:#9a4834;--tint:#fff0e8;--border:#efcdbc}</style>
 <link rel="stylesheet" href="study-assistant.css?v=3">
-<script src="study-assistant.js?v=8" defer></script>
+<style>
+.gs-solver-card{background:#fff;border:1px solid #c7ddd1;border-left:4px solid #157868;border-radius:10px;padding:16px;margin:14px 0;color:#183e35;min-width:0}
+.gs-solver-card h3{margin:4px 0 10px;font-size:1.13rem}.gs-solver-kicker{font-weight:700;font-size:.85rem;color:#116859}.gs-solver-steps{padding-left:23px;margin:12px 0;line-height:1.85;overflow-wrap:anywhere}
+.gs-solver-final{background:#e9f7ef;border:1px solid #bddfcd;border-radius:8px;padding:10px;font-weight:700;overflow-wrap:anywhere}
+.gs-solver-note{display:block;color:#4c675e;font-size:.88rem;line-height:1.65;margin:8px 0}.gs-solver-table-wrap{overflow-x:auto;margin:12px 0}
+.gs-solver-table{border-collapse:collapse;width:100%;min-width:300px;font-size:.9rem}.gs-solver-table th,.gs-solver-table td{border:1px solid #c8ddd4;padding:8px;text-align:center}.gs-solver-table th{background:#e8f3ec;color:#123b30}
+.gs-solver-plot{display:block;width:100%;max-width:480px;margin:12px auto}.gs-ai-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}.gs-solver-card .gs-answer:empty{display:none}
+.gs-solver-help{font-size:.87rem;margin:8px 0;color:#34574d}.gs-solver-help summary{cursor:pointer;font-weight:600}.gs-solver-help li{margin:4px 0}
+</style>
+<script src="question-solver.js?v=1" defer></script>
+<script src="study-assistant.js?v=9" defer></script>
 </head>
 <body>
 <header class="top"><div class="top-inner"><div class="brand"><div class="logo" aria-hidden="true">જ્ઞા</div><div><h1>જ્ઞાનસેતુ</h1><p>GSEB ધોરણ 10 માટે સ્વતંત્ર અભ્યાસપોર્ટલ</p></div></div><div class="meta">ધોરણ 10 • ગુજરાતી માધ્યમ</div></div></header>
 <main>
 <section class="intro"><h2>ધોરણ 10 – જૂનાં પ્રશ્નપત્રોના ઉકેલ</h2><p>વિષય અને વર્ષ પસંદ કરો. ઉકેલ નવી ટૅબમાં ખુલશે.</p></section>
 <section id="study-assistant" class="gs-study" aria-labelledby="gs-heading">
-<div class="gs-title"><div><h2 id="gs-heading">પ્રશ્ન પૂછો – અભ્યાસ સહાયક</h2><p>જૂનાં પ્રશ્નપત્રોના તૈયાર ઉકેલો તથા ગણિત, વિજ્ઞાન અને સામાજિક વિજ્ઞાનના પાઠ્યપુસ્તકમાંથી શોધો.</p></div><button id="gs-clear" type="button" class="gs-clear">નવી શોધ</button></div>
+<div class="gs-title"><div><h2 id="gs-heading">પ્રશ્ન પૂછો – અભ્યાસ સહાયક</h2><p>ગણિત અને વિજ્ઞાનના નવા દાખલા ગણો; તૈયાર ઉકેલો અને પાઠ્યપુસ્તક આધારિત સંદર્ભો પણ મેળવો.</p></div><button id="gs-clear" type="button" class="gs-clear">નવી શોધ</button></div>
 <form id="gs-form">
 <div class="gs-filters"><div><label for="gs-subject">વિષય <span>*</span></label><select id="gs-subject" required><option value="">વિષય પસંદ કરો</option><option value="maths">ગણિત</option><option value="science">વિજ્ઞાન</option><option value="social">સામાજિક વિજ્ઞાન</option><option value="english">અંગ્રેજી (દ્વિતીય ભાષા)</option><option value="sanskrit">સંસ્કૃત</option><option value="gujarati">ગુજરાતી (પ્રથમ ભાષા)</option></select></div><div><label for="gs-chapter">પ્રકરણ / પાઠ (વૈકલ્પિક)</label><select id="gs-chapter" disabled><option value="">પ્રથમ વિષય પસંદ કરો</option></select></div></div>
 <div class="gs-composer"><label class="gs-sr" for="gs-question">તમારો પ્રશ્ન</label><textarea id="gs-question" maxlength="20000" rows="3" placeholder="તમારો પ્રશ્ન અહીં લખો અથવા ફાઇલમાંથી વાંચો…"></textarea>
@@ -37,9 +47,10 @@ footer{text-align:center;color:var(--muted);font-size:12px;border-top:1px solid 
 <span id="gs-file-label" class="gs-file-label" aria-live="polite"></span><div class="gs-spacer"></div>
 <button id="gs-mic" class="gs-icon" type="button" aria-label="બોલીને પ્રશ્ન પૂછો" title="બોલીને પ્રશ્ન પૂછો"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/></svg><span class="gs-desktop">બોલો</span></button>
 <button id="gs-submit" class="gs-submit" type="submit">શોધો <span aria-hidden="true">→</span></button></div></div>
+<details class="gs-solver-help"><summary>નવા દાખલા કેવી રીતે પૂછવા?</summary><ul><li>ગણિત: x² − 7x + 10 = 0 ઉકેલો</li><li>ગણિત: (2, 3) અને (8, 11) નું અંતર શોધો</li><li>વિજ્ઞાન: 12 V અને 4 Ω હોય તો પ્રવાહ શોધો</li><li>વિજ્ઞાન: સંતુલિત કરો: Fe + O2 → Fe2O3</li><li>કોષ્ટક: વર્ગોની એક હરોળ, આવૃત્તિઓની અલગ હરોળ અને શું શોધવું તે લખો.</li></ul></details>
 <div id="gs-status" class="gs-status" role="status" aria-live="polite"></div>
-<p class="gs-notice">⚠ ઉકેલો AIની મદદથી તૈયાર થયેલા હોઈ શકે છે. પાઠ્યપુસ્તક સાથે યોગ્ય ચકાસણી કરી લેવી. અહીં નવા AI જવાબ બનાવવામાં આવતા નથી.</p>
-<details class="gs-privacy"><summary>ફાઇલ, કેમેરા અને અવાજ વિશે</summary><p>PDF અને ફોટો તમારા બ્રાઉઝરમાં વાંચવામાં આવે છે, સર્વર પર અપલોડ થતા નથી. ફાઇલ વાંચ્યા પછી લખાણ તપાસી સુધારી શકો છો. અવાજ ઓળખ માટે તમારું બ્રાઉઝર તેના સેવા પ્રદાતાને અવાજ મોકલી શકે છે. OCR માટે મફત ભાષા ફાઇલો ડાઉનલોડ થાય છે. પ્રશ્નોનો ઇતિહાસ અહીં સંગ્રહાતો નથી.</p></details>
+<p class="gs-notice">⚠ ગણતરી આધારિત ઉકેલ અને વૈકલ્પિક સ્થાનિક AI જવાબ યોગ્ય ચકાસી લેવા. AI જવાબમાં ભૂલ શક્ય છે.</p>
+<details class="gs-privacy"><summary>ફાઇલ, કેમેરા અને અવાજ વિશે</summary><p>PDF અને ફોટો તમારા બ્રાઉઝરમાં વાંચવામાં આવે છે, સર્વર પર અપલોડ થતા નથી. ફાઇલ વાંચ્યા પછી લખાણ તપાસી સુધારી શકો છો. અવાજ ઓળખ માટે તમારું બ્રાઉઝર તેના સેવા પ્રદાતાને અવાજ મોકલી શકે છે. OCR માટે મફત ભાષા ફાઇલો ડાઉનલોડ થાય છે. પ્રશ્નોનો ઇતિહાસ અહીં સંગ્રહાતો નથી.</p><p>વૈકલ્પિક સ્થાનિક AI ચાલુ કરો ત્યારે WebLLM અને મોડેલની ફાઇલો CDN તથા મોડેલ હોસ્ટ પરથી ડાઉનલોડ થાય છે; તેના માટે ઇન્ટરનેટ ટ્રાફિક અને બ્રાઉઝર કૅશ વપરાય છે. AI ગણતરી અને પ્રશ્નનો જવાબ ઉપકરણમાં જ તૈયાર થાય છે; આ સુવિધા પ્રશ્નની કાયમી History રાખતી નથી.</p></details>
 </form>
 <div id="gs-results" aria-live="polite"></div>
 <dialog id="gs-camera"><div class="gs-camera-head"><strong>પ્રશ્નનો ફોટો લો</strong><button type="button" id="gs-cam-close" class="gs-icon">બંધ કરો</button></div><video id="gs-video" autoplay playsinline muted></video><button type="button" id="gs-snap" class="gs-submit">ફોટો લો</button></dialog>
@@ -482,4 +493,5 @@ function selectSubject(s){active=s;document.querySelectorAll('.nav-btn').forEach
 document.querySelectorAll('.nav-btn').forEach(b=>b.onclick=()=>selectSubject(b.dataset.subject));$('query').oninput=render;$('year').onchange=render;$('kind').onchange=render;$('reset').onclick=()=>{$('query').value='';$('year').value='all';$('kind').value='all';selectSubject('all');};render();
 </script>
 </body></html>
+
 

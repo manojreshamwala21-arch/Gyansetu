@@ -44,7 +44,7 @@ export async function onRequest({request,env}){
  if(!allowed(request.headers.get('CF-Connecting-IP')||'unknown'))return fail(429,'થોડી વાર પછી ફરી પ્રયાસ કરો.');
  try{
   const base=await prompt(env,origin,'common'),special=await prompt(env,origin,SUBJECTS[data.subject]);
-  const messages=[{role:'system',content:base+'\n\n'+special},{role:'user',content:JSON.stringify({question:data.question.trim(),chapter,marks,reference_excerpts:context||'No matching reference material supplied.'})}];
+  const messages=[{role:'system',content:base+'\n\n'+special+'\n\nFormatting: Use clean unescaped Markdown for headings, bold text and complete tables (do not escape asterisks). Prefer Unicode notation; if a fraction or complex equation requires LaTeX, use standard $...$ inline or $$...$$ on its own line, with balanced delimiters. Do not invent example values when the actual question is missing numerical data; ask for the missing data instead.'},{role:'user',content:JSON.stringify({question:data.question.trim(),chapter,marks,reference_excerpts:context||'No matching reference material supplied.'})}];
   const output=await env.AI.run(MODEL,{messages,temperature:0.15,max_completion_tokens:3000,chat_template_kwargs:{enable_thinking:false},stream:true,store:false});
   if(output instanceof ReadableStream)return new Response(output,{headers:{...HEADERS,'Content-Type':'text/event-stream; charset=utf-8'}});
   if(output instanceof Response){if(!output.ok)return fail(output.status===429?429:502,'AI અત્યારે જવાબ આપી શકતું નથી.');return new Response(output.body,{headers:{...HEADERS,'Content-Type':output.headers.get('Content-Type')||'text/event-stream'}});}

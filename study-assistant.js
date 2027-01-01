@@ -357,31 +357,123 @@ function flowDiagram(labels){
  labels.forEach((label,i)=>{const y=i*66+3;shape('rect',{x:8,y,width:304,height:50,rx:8,fill:'#e9f7ef',stroke:'#157868'});shape('text',{x:160,y:y+30,'text-anchor':'middle','font-size':label.length>26?11:14,fill:'#183e35'},label);if(i<labels.length-1)shape('path',{d:'M160 '+(y+50)+' v12 m-4 -5 l4 5 4 -5',stroke:'#157868',fill:'none','stroke-width':1.7});});
  return svg;
 }
+// Safe native MathML; no external scripts or untrusted HTML.
+const mathNS='http://www.w3.org/1998/Math/MathML';
+const mathSymbols={times:'×',cdot:'·',div:'÷',pm:'±',mp:'∓',le:'≤',leq:'≤',ge:'≥',geq:'≥',ne:'≠',neq:'≠',approx:'≈',equiv:'≡',infty:'∞',pi:'π',theta:'θ',alpha:'α',beta:'β',gamma:'γ',delta:'δ',Delta:'Δ',lambda:'λ',mu:'μ',sigma:'σ',Sigma:'Σ',phi:'φ',omega:'ω',Omega:'Ω',rho:'ρ',angle:'∠',triangle:'△',circ:'°',degree:'°',sum:'∑',prod:'∏',int:'∫',rightarrow:'→',to:'→',leftarrow:'←',Rightarrow:'⇒',leftrightarrow:'↔',implies:'⇒',parallel:'∥',perp:'⊥',propto:'∝',in:'∈',notin:'∉',cup:'∪',cap:'∩',emptyset:'∅',ldots:'…',cdots:'⋯',therefore:'∴',because:'∵',prime:'′',ell:'ℓ',epsilon:'ε',varepsilon:'ε',kappa:'κ',xi:'ξ',nabla:'∇',forall:'∀',exists:'∃',langle:'⟨',rangle:'⟩',lvert:'|',rvert:'|',lbrace:'{',rbrace:'}',bullet:'•',ast:'∗',longrightarrow:'⟶',uparrow:'↑',downarrow:'↓'};
+function mathNode(tag,children=[],txt){const e=document.createElementNS(mathNS,tag);if(txt!=null)e.textContent=txt;if(children.length)e.append(...children);return e;}
+function mathMarkup(source,display){
+ let s=String(source).slice(0,12000),p=0,depth=0;
+ const row=items=>mathNode('mrow',items), token=(tag,t)=>mathNode(tag,[],t);
+ const skip=()=>{while(p<s.length&&/\s/.test(s[p]))p++;};
+ function rawGroup(){
+  skip();if(s[p]!=='{')return s[p++]||'';p++;const start=p;let count=1;
+  while(p<s.length&&count){if(s[p]==='\\'){p+=Math.min(2,s.length-p);continue;}if(s[p]==='{')count++;if(s[p]==='}')count--;p++;}
+  return s.slice(start,count?p:p-1);
+ }
+ function arg(){skip();if(p>=s.length)return row([]);if(s[p]==='{'){p++;return sequence('}');}return atom();}
+ function command(){
+  p++;const m=s.slice(p).match(/^[A-Za-z]+|^[^\n]/);if(!m)return token('mtext','');const c=m[0];p+=c.length;
+  if(['left','right','middle','big','Big','bigg','Bigg','bigl','bigr','Bigl','Bigr'].includes(c)){skip();if(s[p]==='.') {p++;return row([]);}return atom();}
+  if(['frac','dfrac','tfrac'].includes(c))return mathNode('mfrac',[arg(),arg()]);
+  if(c==='sqrt'){skip();let degree=null;if(s[p]==='['){p++;degree=sequence(']');}const body=arg();return degree?mathNode('mroot',[body,degree]):mathNode('msqrt',[body]);}
+  if(['text','textnormal','textrm','textbf','textit','operatorname','mbox','ce','pu'].includes(c)){const t=rawGroup().replace(/\\([{}%_$&#])/g,'$1');const n=token('mtext',t);if(c==='textbf')n.setAttribute('mathvariant','bold');return n;}
+  if(['mathrm','mathbf','mathit','mathsf','mathbb','mathcal','boldsymbol','mathnormal','mathord','mathop','mathrel'].includes(c)){const a=arg();const style={mathrm:'normal',mathbf:'bold',mathit:'italic',mathsf:'sans-serif',mathbb:'double-struck',mathcal:'script',boldsymbol:'bold-italic'}[c];if(style)a.setAttribute('mathvariant',style);return a;}
+  if(['overline','bar','vec','hat','widehat','tilde','dot','ddot'].includes(c)){const n=mathNode('mover',[arg(),token('mo',{overline:'¯',bar:'¯',vec:'→',hat:'^',widehat:'^',tilde:'~',dot:'˙',ddot:'¨'}[c])]);n.setAttribute('accent','true');return n;}
+  if(c==='underline')return mathNode('munder',[arg(),token('mo','_')]);
+  if(['overset','stackrel','underset'].includes(c)){const a=arg(),b=arg();return mathNode(c==='underset'?'munder':'mover',[b,a]);}
+  if(['binom','dbinom','tbinom'].includes(c)){const f=mathNode('mfrac',[arg(),arg()]);f.setAttribute('linethickness','0');return row([token('mo','('),f,token('mo',')')]);}
+  if(['quad','qquad',',',';',':','!',' '].includes(c)){const n=mathNode('mspace');n.setAttribute('width',c==='qquad'?'2em':c==='quad'?'1em':c==='!'?'0em':'.2em');return n;}
+  if(['displaystyle','textstyle','scriptstyle','limits','nolimits'].includes(c))return row([]);
+  if(c==='begin'||c==='end'){rawGroup();return row([]);}
+  if(['sin','cos','tan','cot','sec','csc','log','ln','lim','max','min','det','exp','gcd'].includes(c)){const n=token('mi',c);n.setAttribute('mathvariant','normal');return n;}
+  if(Object.hasOwn(mathSymbols,c))return token(/^\p{L}$/u.test(mathSymbols[c])?'mi':'mo',mathSymbols[c]);
+  if(c==='\\')return token('mtext','  ');
+  if(/^[{}%_$&#|]$/.test(c))return token('mo',c);
+  return token('mtext',c);
+ }
+ function atom(){
+  skip();if(p>=s.length)return row([]);const c=s[p++];
+  if(c==='\\'){p--;return command();}
+  if(c==='{')return sequence('}');
+  if(c==='}'||c==='&')return token('mtext',' ');
+  if(/[0-9૦-૯]/.test(c)){let n=c;while(p<s.length&&/[0-9૦-૯.]/.test(s[p]))n+=s[p++];return token('mn',n);}
+  if(/[\u0a80-\u0aff\u0900-\u097f]/u.test(c)){let t=c;while(p<s.length&&/[\u0a80-\u0aff\u0900-\u097f]/u.test(s[p]))t+=s[p++];return token('mtext',t);}
+  if(/\p{L}/u.test(c))return token('mi',c);
+  return token('mo',c==='-'?'−':c);
+ }
+ function sequence(end){
+  if(++depth>48)throw new Error('math depth');const items=[];
+  while(p<s.length){skip();if(p>=s.length)break;if(end&&s[p]===end){p++;break;}
+   const before=p;let base=atom();let sub=null,sup=null;skip();
+   while(s[p]==='_'||s[p]==='^'){const type=s[p++];if(type==='_')sub=arg();else sup=arg();skip();}
+   if(sub&&sup)base=mathNode('msubsup',[base,sub,sup]);else if(sub)base=mathNode('msub',[base,sub]);else if(sup)base=mathNode('msup',[base,sup]);items.push(base);if(p<=before)p++;
+  }
+  depth--;return row(items);
+ }
+ const root=mathNode('math');root.setAttribute('display',display?'block':'inline');
+ try{
+  if(/\\begin\{(?:aligned|align\*?|gathered|array|[pbvBV]?matrix|cases)\}/.test(s)){
+   const type=s.match(/\\begin\{([^}]+)\}/)?.[1]||'';s=s.replace(/\\begin\{[^}]+\}(?:\{[lcr|]+\})?|\\end\{[^}]+\}/g,'');const lines=s.split(/\\\\(?:\[[^\]]*\])?/);const tab=mathNode('mtable');
+   for(const line of lines.slice(0,30)){const tr=mathNode('mtr');for(const part of line.split('&').slice(0,20)){s=part;p=0;depth=0;tr.append(mathNode('mtd',[sequence()]));}tab.append(tr);}
+   const bounds={pmatrix:['(',')'],bmatrix:['[',']'],Bmatrix:['{','}'],vmatrix:['|','|'],Vmatrix:['‖','‖'],cases:['{','']}[type];
+   root.append(bounds?row([token('mo',bounds[0]),tab,token('mo',bounds[1])]):tab);
+  }else root.append(sequence());
+ }catch{root.replaceChildren(token('mtext',source.replace(/\\([A-Za-z]+)/g,(_,c)=>mathSymbols[c]||c).replace(/[{}]/g,'')));}
+ return root;
+}
 function renderAIText(host,text){
- host.replaceChildren();const lines=text.split(/\r?\n/);let pending=[];
- const appendInline=(node,value)=>{
-  const parts=value.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
-  for(const part of parts){if(!part)continue;if(part.startsWith('**')&&part.endsWith('**'))node.append(el('strong','',part.slice(2,-2)));else if(part.startsWith('*')&&part.endsWith('*'))node.append(el('em','',part.slice(1,-1)));else node.append(document.createTextNode(part));}
+ host.replaceChildren();
+ const clean=String(text||'').replace(/\\([*\x60])/g,'$1').replace(/\r\n?/g,'\n');
+ const lines=clean.split('\n');let pending=[];
+ const inline=(node,value,level=0)=>{
+  if(level>8){node.append(document.createTextNode(value));return;}
+  const re=/\$\$([^$]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^$\n]+?)\$|\*\*([^*]+?)\*\*|__([^_]+?)__|(?<![\w*])\*([^*\n]+?)\*(?![\w*])|\x60([^\x60]+?)\x60/g;
+  let last=0,m;
+  while((m=re.exec(value))){
+   if(m.index>last)node.append(document.createTextNode(value.slice(last,m.index)));
+   if(m[1]!=null||m[2]!=null||m[3]!=null||m[4]!=null)node.append(mathMarkup(m[1]??m[2]??m[3]??m[4],false));
+   else if(m[5]!=null||m[6]!=null||m[7]!=null){const b=el(m[7]!=null?'em':'strong');inline(b,m[5]??m[6]??m[7],level+1);node.append(b);}
+   else node.append(el('code','',m[8]));
+   last=re.lastIndex;
+  }
+  if(last<value.length)node.append(document.createTextNode(value.slice(last)));
  };
  const flush=()=>{
-  if(!pending.length)return;
-  const block=el('div','gs-ai-text');
+  if(!pending.length)return;const block=el('div','gs-ai-text');
   for(const line of pending){
    if(!line.trim()){block.append(el('div','gs-ai-space'));continue;}
+   if(/^\s*\x60{3}(?:[\w-]+)?\s*$/.test(line)||/^\s*[-*_]{3,}\s*$/.test(line))continue;
    const heading=line.match(/^\s*#{1,6}\s+(.+)$/);
-   const row=el(heading?'h4':'div',heading?'gs-ai-heading':'gs-ai-line');
-   appendInline(row,heading?heading[1]:line.replace(/^\s*[-*]\s+/,'• '));block.append(row);
+   const r=el(heading?'h4':'div',heading?'gs-ai-heading':'gs-ai-line');
+   if(!heading&&/^\s*[^$]*?=(?=[^$]*\\(?:frac|dfrac|sqrt|times|left|text|sum|cdot)\b)/.test(line))r.append(mathMarkup(line.trim(),false));
+   else inline(r,heading?heading[1]:line.replace(/^\s*[-*]\s+/,'• '));
+   block.append(r);
   }
   host.append(block);pending=[];
  };
- const cells=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
+ const cells=l=>l.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(x=>x.trim().replace(/\\\|/g,'|'));
+ const separator=l=>cells(l).every(c=>/^:?-{2,}:?$/.test(c));
  for(let i=0;i<lines.length;i++){
-  const l=lines[i],flow=l.trim().match(/^\[\[FLOW:\s*(.+)\]\]$/);
+  const l=lines[i],trim=l.trim(),flow=trim.match(/^\[\[FLOW:\s*(.+)\]\]$/);
   if(flow){const labels=flow[1].split(/\s*->\s*/);if(labels.length>=2&&labels.length<=6&&labels.every(x=>x.length>0&&x.length<=40)){flush();host.append(flowDiagram(labels));continue;}}
-  if(l.trim().startsWith('|')&&lines[i+1]?.trim().startsWith('|')&&cells(lines[i+1]).every(c=>/^:?-{3,}:?$/.test(c))){
-   const head=cells(l);if(head.length>=2&&head.length<=10&&cells(lines[i+1]).length===head.length){flush();const wrap=el('div','gs-solver-table-wrap'),table=el('table','gs-solver-table'),thead=el('thead'),tr=el('tr');head.forEach(c=>{const th=el('th','',c);th.scope='col';tr.append(th);});thead.append(tr);table.append(thead);const body=el('tbody');i+=2;
-    for(;i<lines.length&&lines[i].trim().startsWith('|');i++){const cs=cells(lines[i]);if(cs.length!==head.length)break;const row=el('tr');cs.forEach(c=>row.append(el('td','',c)));body.append(row);}
-    i--;table.append(body);wrap.append(table);host.append(wrap);continue;}
+  const opening=trim.startsWith('$$')?'$$':trim.startsWith('\\[')?'\\[':null;
+  if(opening){
+   const close=opening==='$$'?'$$':'\\]';let expression=trim.slice(opening.length);let end=expression.indexOf(close);
+   if(end<0){
+    // An unfinished stream or malformed delimiter must not swallow the rest of the answer.
+    let j=i+1,combined=expression;
+    while(j<lines.length&&j-i<=40){if(j>i+1&&!lines[j].trim())break;combined+='\n'+lines[j];const k=combined.indexOf(close);if(k>=0){expression=combined;end=k;i=j;break;}j++;}
+   }
+   flush();const block=el('div','gs-ai-math');block.append(mathMarkup(end>=0?expression.slice(0,end):expression,true));host.append(block);
+   if(end>=0&&expression.slice(end+close.length).trim())pending.push(expression.slice(end+close.length));continue;
+  }
+  if(trim.startsWith('|')&&lines[i+1]?.trim().startsWith('|')&&separator(lines[i+1])){
+   const head=cells(l);if(head.length>=2&&head.length<=20&&cells(lines[i+1]).length===head.length){
+    flush();const wrap=el('div','gs-solver-table-wrap'),table=el('table','gs-solver-table'),thead=el('thead'),tr=el('tr');
+    head.forEach(c=>{const th=el('th');th.scope='col';inline(th,c);tr.append(th);});thead.append(tr);table.append(thead);const body=el('tbody');i+=2;
+    for(;i<lines.length&&lines[i].trim().startsWith('|');i++){const cs=cells(lines[i]);if(cs.length!==head.length||separator(lines[i]))break;const r=el('tr');cs.forEach(c=>{const td=el('td');inline(td,c);r.append(td);});body.append(r);}
+    i--;table.append(body);wrap.append(table);host.append(wrap);continue;
+   }
   }
   pending.push(l);
  }flush();
@@ -407,9 +499,9 @@ function cloudAIBox(subject,query,chapter,id,related=[]){
    const model=await import('./cloud-ai.mjs?v=10.1');
    if(!valid())return;
    info.textContent='ઉકેલ તૈયાર થઈ રહ્યો છે…';
-   const live=el('div','gs-ai-text','');content.append(live);
+   const live=el('div','gs-ai-live','');content.append(live);let lastPaint=0;
    const chapterName=cache.get(subject)?.chapters?.find(c=>c.id===chapter)?.label||chapter;
-   const answer=await model.generate({subject,question:query,chapter:chapterName,marks:query.match(/(\d+)\s*ગુણ/)?.[1]||'',context:referenceText.slice(0,5000)},text=>{if(valid()){live.textContent=text;info.textContent='જવાબ લખાઈ રહ્યો છે…';}},controller.signal);
+   const answer=await model.generate({subject,question:query,chapter:chapterName,marks:query.match(/(\d+)\s*ગુણ/)?.[1]||'',context:referenceText.slice(0,5000)},text=>{if(valid()){if(Date.now()-lastPaint>=250){const complete=text.lastIndexOf('\n');if(complete>=0)renderAIText(live,text.slice(0,complete));lastPaint=Date.now();}info.textContent='જવાબ લખાઈ રહ્યો છે…';}},controller.signal);
    if(!valid())return;
    renderAIText(content,answer.text);
    info.textContent=answer.truncated?'જવાબ અધૂરો હોઈ શકે. ફરી પ્રયાસ કરો અથવા પાઠ્યપુસ્તક તપાસો.':'';button.hidden=!answer.truncated;

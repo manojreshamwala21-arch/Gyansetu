@@ -26,13 +26,23 @@ const form=$('form'),sub=$('subject'),ch=$('chapter'),question=$('question'),res
 const cache=new Map();let seq=0,busy=false,recognition=null,stream=null,ocrWorker=null,ocrLang='',matches=[],shown=0,loadScript=null,activeFileSeq=0;
 const say=s=>status.textContent=s;
 function selectOption(value,label){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
-async function getData(s){if(!cache.has(s)){const res=await fetch('study-data/'+s+'.json');if(!res.ok)throw Error('data');const d=await res.json();cache.set(s,d);}return cache.get(s);}
+async function getData(s){
+ if(!cache.has(s)){
+  let d=null;try{const res=await fetch('study-data/'+s+'.json');if(!res.ok)throw Error('data');d=await res.json();if(!Array.isArray(d.chapters)||!Array.isArray(d.rows))throw Error('data');}catch(e){if(s!=='gujarati')throw e;d=null;}
+  if(s==='gujarati'){
+   try{const b=await getBook(s),existing=d?.chapters||[],textbook=b.chapters.map(c=>({id:c.id,label:c.label})),known=new Set(textbook.map(c=>c.id));d={...(d||{}),chapters:[...textbook,...existing.filter(c=>!known.has(c.id))],rows:d?.rows||[],paperIndexReady:!!d};}
+   catch(e){if(!d)throw e;}
+  }
+  cache.set(s,d);
+ }
+ return cache.get(s);
+}
 async function subjectChange(){const id=++seq;ch.replaceChildren(selectOption('','બધાં પ્રકરણો'));ch.disabled=true;results.replaceChildren();if(!sub.value){ch.replaceChildren(selectOption('','પ્રથમ વિષય પસંદ કરો'));submit.disabled=false;say('');return;}say('પ્રકરણોની યાદી તૈયાર થઈ રહી છે…');submit.disabled=true;try{const d=await getData(sub.value);if(id!==seq)return;d.chapters.forEach(c=>ch.append(selectOption(c.id,c.label)));if(sub.value==='maths'){for(const c of [{id:'A1',label:'A1 · ગણિતમાં સાબિતીઓ'},{id:'A2',label:'A2 · ગાણિતિક મોડેલિંગ'},{id:'answers',label:'જવાબો અને સૂચનો'}])if(!d.chapters.some(x=>x.id===c.id))ch.append(selectOption(c.id,c.label));}ch.disabled=false;say('');}catch{if(id===seq)say('પ્રકરણોની ફાઇલ વાંચી શકાઈ નથી. પેજ ફરી ખોલો.');}finally{if(id===seq)submit.disabled=false;}}
 sub.addEventListener('change',()=>{stopAI();subjectChange();});ch.addEventListener('change',()=>{stopAI();++seq;results.replaceChildren();});
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
 // Textbook search: static, local topic index plus optional one-time Gujarati OCR.
 const bookCache=new Map();
-const bookLabels={science:'વિજ્ઞાન',maths:'ગણિત',social:'સામાજિક વિજ્ઞાન'};
+const bookLabels={science:'વિજ્ઞાન',maths:'ગણિત',social:'સામાજિક વિજ્ઞાન',gujarati:'ગુજરાતી (પ્રથમ ભાષા)'};
 function getBook(subject){if(!Object.hasOwn(bookLabels,subject))return Promise.reject(Error('subject'));if(!bookCache.has(subject))bookCache.set(subject,fetch('textbook-data/'+subject+'.json').then(r=>{if(!r.ok)throw Error('book data');return r.json();}).then(d=>{if(d.subject!==subject||!Array.isArray(d.pages)||!Array.isArray(d.topics))throw Error('book data');return d;}).catch(e=>{bookCache.delete(subject);throw e;}));return bookCache.get(subject);}
 const bookStop=new Set('ઉત્તર જવાબ પ્રશ્ન વ્યાખ્યા આપો જણાવો સમજાવો લખો વર્ણવો તફાવત વચ્ચે ઉદાહરણ શું કયો કયા છે થી નો ની નું ના ને માં માટે કેમ કેવી રીતે મુજબ આ આપેલ નીચે મુજબ વિષે વિશે માહિતી શોધો સમજુતી ટૂંકમાં તથા અને અથવા એક બે ત્રણ'.split(' '));
 function bookWords(s){return tokens(s).filter(t=>!bookStop.has(t)&&t.length>=2).map(t=>t.replace(/(માંથી|નું|ની|નો|ના|માં|થી|ને)$/u,''));}
@@ -45,8 +55,17 @@ function bookScore(query,hay,heading){
  if(matches.length/terms.length<.25&&heads.length===0)return 0;
  return matches.length/terms.length*45+heads.length/terms.length*45+(phrase.length>=5&&h.includes(phrase)?25:0)+matches.length*2;
 }
+function bookChapterAllowed(book,chapter,id){
+ if(!chapter)return true;
+ if(book.subject==='gujarati'){
+  if(chapter==='G-other')return /^G[1-5]$|^SPELL$/.test(id);
+  if(chapter==='L')return id==='G6';
+  if(chapter==='V')return /^\d+$|^P[1-5]$/.test(id);
+ }
+ return String(chapter)===String(id);
+}
 function searchBook(book,query,chapter){
- const currentChapter=String(chapter||'');const eligible=x=>!currentChapter||x.chapter===currentChapter;
+ const currentChapter=String(chapter||'');const eligible=x=>bookChapterAllowed(book,currentChapter,x.chapter);
  const pages=new Map(book.pages.map(p=>[p.page,p]));let found=[];
  for(const t of book.topics.filter(eligible)){
   const p=pages.get(t.page);if(!p)continue;
@@ -69,7 +88,7 @@ function searchBook(book,query,chapter){
  }
  const seen=new Set();return found.filter(x=>{if(seen.has(x.page))return false;seen.add(x.page);return true;}).slice(0,8);
 }
-function bookSource(p){const valid=p.subject==='maths'?/^textbooks\/maths\/(?:chapter-(?:0[1-9]|1[0-4]|A[12])|answers)\.pdf$/:p.subject==='science'?/^textbooks\/science\/chapter-\d{2}\.pdf$/:p.subject==='social'?/^textbooks\/social\/chapter-(?:0[1-9]|1[0-9]|2[0-3])\.pdf$/:null;if(!valid?.test(p.pdf)||!Number.isInteger(p.chapterPage)||p.chapterPage<1)throw Error('source');return p.pdf;}
+function bookSource(p){const valid=p.subject==='maths'?/^textbooks\/maths\/(?:chapter-(?:0[1-9]|1[0-4]|A[12])|answers)\.pdf$/:p.subject==='science'?/^textbooks\/science\/chapter-\d{2}\.pdf$/:p.subject==='social'?/^textbooks\/social\/chapter-(?:0[1-9]|1[0-9]|2[0-3])\.pdf$/:p.subject==='gujarati'?/^textbooks\/gujarati\/chapter-(?:0[1-9]|1[0-9]|2[0-6]|G[1-6]|P[1-5]|SPELL)\.pdf$/:null;if(!valid?.test(p.pdf)||!Number.isInteger(p.chapterPage)||p.chapterPage<1)throw Error('source');return p.pdf;}
 async function showBookPage(p,zone,pageNo){
  const token=String((Number(zone.dataset.seq)||0)+1);zone.dataset.seq=token;
  zone.replaceChildren(el('p','gs-original-status','પાઠ્યપુસ્તકનું પાનું ખોલી રહ્યા છીએ…'));
@@ -100,7 +119,7 @@ function addVerifiedBookRef(box,r){
 }
 function bookCard(p){
  const details=el('details','gs-match gs-book-result'),summary=el('summary','',p.topic);
- summary.append(el('span','gs-meta',bookLabels[p.subject]+' પાઠ્યપુસ્તક · '+(p.chapter==='answers'?'જવાબો':'પ્રકરણ '+p.chapter)+' · છાપેલું પૃષ્ઠ '+p.page+(p.end>p.page?'–'+p.end:'')+' · '+(p.kind==='ocr'?'OCR લખાણમાં મેળ':'વિષયસૂચિમાં મેળ')));
+ summary.append(el('span','gs-meta',bookLabels[p.subject]+' પાઠ્યપુસ્તક · '+(p.subject==='gujarati'?(p.chapterLabel||p.chapterTitle):p.chapter==='answers'?'જવાબો':'પ્રકરણ '+p.chapter)+' · છાપેલું પૃષ્ઠ '+p.page+(p.end>p.page?'–'+p.end:'')+' · '+(p.kind==='ocr'?'OCR લખાણમાં મેળ':'વિષયસૂચિમાં મેળ')));
  details.append(summary);const body=el('div','gs-book-body');body.append(el('p','gs-book-note','આ મૂળ પાઠ્યપુસ્તકનો સંદર્ભ છે. તેમાં પ્રશ્ન, ઉદાહરણ, સમજ અથવા અંતિમ ઉત્તર હોઈ શકે છે; માત્ર પ્રશ્ન ધરાવતું પાનું સંપૂર્ણ ઉકેલ નથી.'));
  if(p.kind==='ocr'&&p.text){const textDetails=el('details','gs-book-text');textDetails.append(el('summary','','OCRથી વાંચેલું લખાણ (ચકાસવું)'),el('div','gs-answer',p.text));body.append(textDetails);}
  const row=el('div','gs-book-nav'),prev=el('button','gs-icon','← અગાઉનું પાનું'),next=el('button','gs-icon','આગળનું પાનું →'),counter=el('span','gs-meta','');prev.type=next.type='button';const view=el('div','gs-book-view');const link=el('a','gs-link','મૂળ PDFમાં પાનું જુઓ ↗');link.target='_blank';link.rel='noopener';
@@ -115,9 +134,13 @@ async function appendBookResults(subject,query,chapter,id,section,auto){
  try{
   const book=await getBook(subject);if(id!==seq||!section.isConnected)return;const found=searchBook(book,query,chapter);
   section.replaceChildren(el('h3','gs-results-head','પાઠ્યપુસ્તકમાં શોધ'));
-  if(!book.fullTextReady)section.append(el('p','gs-book-note',book.ocrPages?'અંશતઃ OCR અને ઉપવિષય સૂચિ પરથી શોધ: બાકી પાનાંનું ગુજરાતી OCR હજી તૈયાર નથી.':'હાલ પ્રકરણ અને '+book.topics.length+' વિષયોની પૃષ્ઠસૂચિ પરથી શોધ થાય છે. સંપૂર્ણ ગુજરાતી OCR સૂચિ જોડાયા પછી દરેક પાનાનાં લખાણમાં પણ શોધ થશે.'));
+  if(subject==='gujarati'&&book.missingPrintedPages?.length){
+   section.append(el('p','gs-book-note','પાઠ 1 વૈષ્ણવજનનાં છાપેલાં પાનાં 1–3 હજી ઉપલબ્ધ નથી.'));
+   if(chapter==='1')return;
+  }
+  if(!book.fullTextReady&&book.ocrPages<book.pages.length)section.append(el('p','gs-book-note',book.ocrPages?'અંશતઃ OCR અને ઉપવિષય સૂચિ પરથી શોધ: બાકી પાનાંનું ગુજરાતી OCR હજી તૈયાર નથી.':'હાલ પ્રકરણ અને '+book.topics.length+' વિષયોની પૃષ્ઠસૂચિ પરથી શોધ થાય છે. સંપૂર્ણ ગુજરાતી OCR સૂચિ જોડાયા પછી દરેક પાનાનાં લખાણમાં પણ શોધ થશે.'));
   if(!found.length){section.append(el('p','gs-original-status','સંબંધિત ઉપવિષય અથવા લખાણ મળ્યું નથી. બીજા શબ્દો અજમાવો અથવા પ્રકરણની પસંદગી તપાસો.'));return;}
-  for(const p of found){const c=book.chapters.find(x=>x.id===p.chapter);if(c)section.append(bookCard({...p,subject,chapterEnd:c.end-c.start+1}));}
+  for(const p of found){const c=book.chapters.find(x=>x.id===p.chapter);if(c)section.append(bookCard({...p,subject,chapterEnd:c.end-c.start+1,chapterLabel:c.label}));}
   if(auto){const first=section.querySelector('details.gs-book-result');if(first)first.open=true;}
  }catch{if(id===seq)section.replaceChildren(el('p','gs-original-status','પાઠ્યપુસ્તકની સૂચિ ખોલી શકાઈ નથી. textbook-data અને textbooks ફોલ્ડર તપાસો.'));}
 }
@@ -311,7 +334,7 @@ function contextTerms(query){
  const specific=all.filter(t=>!generic.has(t)&&!stop.has(t)&&!bookStop.has(t));return specific.length?specific:all.filter(t=>!stop.has(t)&&!bookStop.has(t));
 }
 function contextRank(book,query,chapter){
- const terms=contextTerms(query),eligible=p=>!chapter||String(p.chapter)===String(chapter);
+ const terms=contextTerms(query),eligible=p=>bookChapterAllowed(book,chapter,p.chapter);
  const pages=book.pages.filter(eligible),topics=book.topics.filter(eligible);
  if(!terms.length)return [];
  const corpus=pages.map(p=>({p,body:norm(p.text),heading:norm(p.topic)}));
@@ -335,7 +358,11 @@ function contextRank(book,query,chapter){
 }
 function relevantContext(book,query,chapter){
  const terms=contextTerms(query);
- const picked=contextRank(book,query,chapter).filter(x=>x.p.text?.trim()).slice(0,3);
+ let picked=contextRank(book,query,chapter).filter(x=>x.p.text?.trim()).slice(0,3);
+ if(book.subject==='gujarati'&&!picked.length&&chapter){
+  const available=book.pages.filter(p=>p.text?.trim()&&bookChapterAllowed(book,chapter,p.chapter));
+  if(available.length){const ids=[0,Math.floor(available.length/2),available.length-1];picked=[...new Set(ids)].map(i=>({p:available[i]}));}
+ }
  let budget=4300;const out=[],refs=[];
  for(const {p} of picked){
   if(budget<140)break;const raw=p.text.replace(/\s+/g,' ').trim();
@@ -347,7 +374,14 @@ function relevantContext(book,query,chapter){
   // Put an explanatory topic before unrelated exercise/similar pages.
   out.push('[છાપેલું પાનું '+p.page+' · '+(p.topic||'')+'] '+sample);refs.push(p);budget-=sample.length+50;
  }
- return {text:out.join('\n\n'),refs};
+ let metadata='';
+ if(book.subject==='gujarati'){
+  const selected=book.chapters.filter(c=>chapter&&bookChapterAllowed(book,chapter,c.id));
+  const ranked=contextRank(book,query,chapter).slice(0,8);
+  const ids=[...new Set([...selected.map(c=>c.id),...ranked.map(x=>x.p.chapter)])].slice(0,4);
+  metadata=ids.map(id=>{const c=book.chapters.find(x=>x.id===id);return c?c.label+(c.kind?' · '+c.kind:'')+(c.author?' · '+c.author:'')+' · છાપેલા પાનાં '+c.start+'–'+c.end+(c.available===false?' (મૂળ પાનાં ઉપલબ્ધ નથી)':''):'';}).filter(Boolean).join('\n');
+ }
+ return {text:out.join('\n\n'),refs,metadata};
 }
 // Render only safe text, simple Markdown tables and a constrained process flowchart.
 function flowDiagram(labels){
@@ -495,6 +529,7 @@ function cloudAIBox(subject,query,chapter,id,related=[]){
    if(!valid())return;
    // Only selected excerpts; related archived questions are not treated as the exact answer.
    let referenceText=ctx.text?'પાઠ્યપુસ્તક OCR અંશો (સંપૂર્ણ પુસ્તક નહીં):\n'+ctx.text:'પાઠ્યપુસ્તકનો સંબંધિત OCR અંશ મળ્યો નથી.';
+   if(ctx.metadata)referenceText+='\n\nપાઠ્યપુસ્તકની ચકાસેલી અનુક્રમણિકા (માત્ર શીર્ષક/લેખક/પાનાં; મૂળ પાઠનું લખાણ નથી):\n'+ctx.metadata;
    if(!ctx.text&&related.length){const old=related.slice(0,2).map(r=>'જૂનો સંબંધિત પ્રશ્ન (અલગ હોઈ શકે): '+String(r.q||'').slice(0,300)+'\nઉકેલનો અંશ: '+String(r.a||'').slice(0,500)).join('\n');referenceText+='\n'+old;}
    const model=await import('./cloud-ai.mjs?v=10.1');
    if(!valid())return;
@@ -553,6 +588,7 @@ form.addEventListener('submit',async e=>{
   const exact=!!(query.trim()&&matches.length&&(/\d|[૦-૯]|[+−=]/.test(query)?strictText(matches[0].q)===strictText(query):norm(matches[0].q)===norm(query)));
   autoPrepared=!calculated&&exact;
   if(query.trim()&&!calculated&&!exact)insertCloudAI(subject,query,chapter,id,matches);
+  if(subject==='gujarati'&&d.paperIndexReady===false)results.append(el('p','gs-book-note','જૂનાં પ્રશ્નપત્રોની સૂચિ અત્યારે ઉપલબ્ધ નથી; પાઠ્યપુસ્તક અને નવો ઉકેલ ચાલુ છે.'));
   if(matches.length){results.append(el('div','gs-results-head',query.trim()?(exact?'જૂના પ્રશ્નપત્રમાં ચોક્કસ લખાણનો મેળ':'સંબંધિત જૂના ઉકેલો (આ પ્રશ્નનો જવાબ હોવાની ખાતરી નથી)'):'પ્રકરણના પ્રશ્નો અને ઉકેલો'));renderMore();}
   else results.append(el('p','gs-results-head','જૂનાં પ્રશ્નપત્રોમાં ચોક્કસ મેળ મળ્યો નથી.'));
 
